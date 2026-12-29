@@ -136,7 +136,9 @@ function gateway(request) {
       response.status === 404 &&
       result.error?.code === 'not_found' &&
       result.read?.network === network &&
-      (path.startsWith('identities/') || path.startsWith('tx/'))
+      (path.startsWith('identities/') ||
+        path.startsWith('tx/') ||
+        path.startsWith('state/'))
     )
       return null
     check(
@@ -166,6 +168,7 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
   const status = await read('status')
   check(
     status.ready &&
+      Number.isSafeInteger(status.finalized?.time) &&
       status.head.network === network &&
       status.ruleVersion === 19,
     bad,
@@ -239,7 +242,7 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
         '805b35235135136ad5839eac3681ad25542413fad4eb1b6d19e9f491d047872e'
       const key = '0x090102' + zeroPadValue(address, 32).slice(2) + asset
       const balance = await read('state/' + key + '?at=head')
-      if (BigInt(balance.valueFields?.amount ?? 0) < 60000000000000000n) {
+      if (BigInt(balance?.valueFields?.amount ?? 0) < 60000000000000000n) {
         check(
           retry && (expired || tx?.final === true),
           'Fee credits unconfirmed. Check the balance. After an hour and finalization, review before using --retry with --send.',

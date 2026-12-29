@@ -395,6 +395,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   const address = state.address
   state.name = 'id-' + address
   const writes = []
+  let noBalance = true
   let rejected = true,
     failed = false,
     lost = false,
@@ -432,6 +433,11 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
             { read: { network }, error: { code: 'not_found' } },
             { status: 404 },
           )
+    if (path.startsWith('state/') && noBalance)
+      return json(
+        { read: { network }, error: { code: 'not_found' } },
+        { status: 404 },
+      )
     if (path.startsWith('state/'))
       return json({ data: { valueFields: { amount: '0' } } })
     if (path.startsWith('tx/') && lost)
@@ -564,6 +570,8 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   await advance()
   assert.deepEqual(writes, ['drip', 'drip'])
   failed = true
+  await assert.rejects(advance(), /Fee credits unconfirmed/)
+  noBalance = false
   await assert.rejects(advance(), /Fee credits unconfirmed/)
   failed = false
   pending = false
