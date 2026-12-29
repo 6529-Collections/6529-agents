@@ -56,7 +56,7 @@ A successful send returns the published drop ID, profile ID and link. The CLI co
 | --- | --- |
 | `node . repos` | List every page of the public 6529 repository directory. |
 | `node . work REPO` | List one page of open issues and pull requests, ten by default. |
-| `node . brief "REPO#NUMBER"` | Compare an item with references in the latest 50 chat messages. |
+| `node . brief "REPO#NUMBER"` | Compare an item with references in the latest 50 chat messages. Finds GitHub links, `demo#7`, `demo #7` and lists such as `demo#5, #7`. |
 | `node . draft KIND "REPO#NUMBER" "TEXT"` | Save a local coordination draft. Optional `--reply DROP_ID` includes a link to the original. |
 | `node . verify DRAFT_ID DROP_ID` | Compare the published Wave, profile ID and exact text against a draft created with a pinned profile. |
 

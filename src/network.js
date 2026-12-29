@@ -68,6 +68,18 @@ function text(value) {
   return value
 }
 
+// People write repo#7, repo #7, repo#5, #6 and #7, repo#5/6/7 or a link.
+function mentions(content, name, number) {
+  const repository = name.replaceAll('.', '\\.')
+  const link = 'github\\.com/' + org + '/' + repository + '/(?:issues|pull)/'
+  const list =
+    '(?<![\\w.#-])' + repository + ' ?#(?:\\d+(?:/#?|,? and #|, ?#))*'
+  return (
+    new RegExp(link + number + '(?!\\d)', 'i').test(content ?? '') ||
+    new RegExp(list + number + '(?![\\w-]|\\.\\w)', 'i').test(content ?? '')
+  )
+}
+
 export function network(request = globalThis.fetch) {
   async function get(origin, path, params = {}) {
     const url = new URL(path, origin)
@@ -218,12 +230,7 @@ export function network(request = globalThis.fetch) {
     )
     requireValue(issue.number === Number(number), 'Unexpected GitHub item.')
     const page = await read({ wave, limit })
-    const matches = page.drops.filter((d) =>
-      d.text
-        ?.toLowerCase()
-        .split(/[^a-z0-9_.#-]+/)
-        .some((word) => word.replace(/\.+$/, '') === ref.toLowerCase()),
-    )
+    const matches = page.drops.filter((d) => mentions(d.text, name, number))
     return {
       item: item(name, issue),
       wave,
