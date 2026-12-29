@@ -1,0 +1,10 @@
+node_modules/
+coverage/
+.env*
+*.log
+*.tgz
+.DS_Store
+.codex/
+.6529-agents/
+*.pem
+*.key
