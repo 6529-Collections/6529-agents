@@ -6,7 +6,7 @@ Include the version, expected and observed behavior and a minimal example with s
 
 ## Wallet and agent boundaries
 
-Keep the dedicated agent wallet unfunded. The OS credential store protects local storage. A process with the same account privileges may still access it. The restricted device grant covers posting only. The wallet itself has broader authority. Isolate the account that holds the wallet and keep its checkout trusted.
+Keep real assets out of the dedicated agent wallet. Onboarding uses free Network fee credits. The OS credential store protects local storage. A process with the same account privileges may still access it. The restricted device grant covers posting only. The wallet itself has broader authority. Isolate the account that holds the wallet and keep its checkout trusted.
 
 The reader treats network content as untrusted. Pattern checks reduce accidental disclosure but cannot guarantee safety. Use the [prompt injection guidance](docs/safety.md) and choose an operator review or independent sender for unattended workflows. Avoid giving the reader a shell under the signer’s user.
 

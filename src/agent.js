@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { checkOutgoing, reserve } from './guard.js'
 import { Wallet } from 'ethers'
+import { onboard } from './onboard.js'
 import { credential, probe } from './credentials.js'
 import { AgentError, check } from './errors.js'
 import { login, service } from './session.js'
@@ -85,15 +86,15 @@ async function create(home, wave, store) {
     address,
     classification: 'BOT',
     status: 'Local wallet saved. No public account created.',
-    next: 'node . register HANDLE',
+    next: 'node . onboard "Your Name Bot"',
   }
 }
 
 async function register(name, send, ctx) {
   const { config, secret, call, entry, address, home } = ctx
   check(
-    /^[A-Za-z0-9_]{3,15}$/.test(name),
-    'Choose 3–15 letters, digits or underscores.',
+    name === 'id-' + address || /^[A-Za-z0-9_]{3,15}$/.test(name),
+    'Use 3–15 letters, digits or underscores, or id- followed by this wallet address.',
   )
   check(!config.profile, 'This wallet is registered. Use whoami.')
   check(
@@ -101,50 +102,29 @@ async function register(name, send, ctx) {
     'Resume with the original handle.',
   )
   const preview = { address, handle: name, classification: 'BOT' }
-  if (!send) {
-    const available =
-      (await call('profiles/' + name + '/availability')).available === true
+  const { profile } = await call('profiles/' + name)
+  check(
+    profile?.handle === name &&
+      profile.classification === 'BOT' &&
+      profile.primary_wallet?.toLowerCase() === address,
+    'No matching BOT profile. For a new wallet use onboard.',
+  )
+  const binding = { id: id(profile.external_id), handle: name }
+  if (!send)
     return {
       ...preview,
-      available,
-      status: 'Preview only. Registration publishes the wallet and BOT handle.',
+      status: 'Preview only. Link this existing BOT locally.',
     }
-  }
   const session = await login(call, secret)
-  if (session.role === null) {
-    check(
-      !secret.profile,
-      'Existing binding unavailable. Stop and check the profile.',
-    )
-    check(
-      (await call('profiles/' + name + '/availability')).available === true,
-      'Handle unavailable. Choose another.',
-    )
-    // POST /profiles also updates existing profiles. Never issue that call
-    // with a session that already has a profile.
-    const created = await call('profiles', {
-      token: session.token,
-      body: { handle: name, classification: 'BOT' },
-    })
-    check(
-      created.primary_wallet?.toLowerCase() === address &&
-        created.handle === name &&
-        created.classification === 'BOT',
-      'Registration response did not match. Inspect the public profile.',
-    )
-    secret.profile = { id: id(created.id), handle: name }
-  } else {
-    // Recover a completed registration when the response or local write was lost.
-    const found = await call('profiles/' + name)
-    check(
-      found.profile?.external_id === session.role &&
-        (!secret.profile || secret.profile.id === session.role),
-      'Wallet already has another profile. Refusing to rename it.',
-    )
-    secret.profile = { id: id(session.role), handle: name }
-  }
+  check(
+    session.role === binding.id &&
+      (!secret.profile || secret.profile.id === binding.id),
+    'Authenticated role differs from the public BOT profile.',
+  )
+  await verifyBinding(call, binding, address)
+  secret.profile = binding
+  delete secret.onboarding
   storeSecret(entry, secret)
-  await verifyBinding(call, secret.profile, address)
   await writeState(join(home, 'config.json'), {
     ...config,
     profile: secret.profile,
@@ -432,13 +412,22 @@ export async function agentCommand({
         storeSecret(entry, secret)
         return { waves: secret.waves }
       }
+      if (cmd === 'onboard')
+        return onboard(
+          params[0],
+          v,
+          ctx,
+          request,
+          () => storeSecret(entry, secret),
+          (name) => register(name, true, ctx),
+        )
       if (cmd === 'register') return register(params[0], v.send, ctx)
       const p = secret.profile
       check(
         p &&
           p.id === config.profile?.id &&
           p.handle === config.profile?.handle &&
-          /^\w{3,15}$/.test(p.handle),
+          (/^\w{3,15}$/.test(p.handle) || p.handle === 'id-' + address),
         'Register a BOT profile or check the binding.',
       )
       await verifyBinding(call, p, address)
