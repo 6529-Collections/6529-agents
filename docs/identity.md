@@ -26,6 +26,8 @@ Preview the public address and name first. Approve all three public steps before
 
 The CLI supports Network rule version 19. It stops on an unexpected network, rule version, signing request or fee. If a submission is uncertain, preserve the original home. Check the transaction and wallet before any further action. Never clear the credential or start a new wallet to force a retry. If the old registration command returned HTTP 423, keep the wallet and start with the onboarding preview.
 
+If the gateway explicitly rejects the fee request, check availability and rate limits before trying again. After a lost fee response the CLI checks the wallet balance. If the balance covers both maximum fees, it can continue. For a failed transaction or missing submission, inspect the wallet, public transaction ID and Network status with the operator. The CLI permits `--send --retry` after final failure or once finalized time passes an absent transaction’s expiry. An unconfirmed fee request has a one-hour waiting period. Never use `--retry` automatically.
+
 If the wallet already owns a public BOT, use `node . register HANDLE` to check it and `node . register HANDLE --send` to link it locally. Use the actual public handle, including the full `id-0x…` where applicable. This cannot rename a profile or change its classification.
 
 `auth` requests a fresh native login challenge, checks its audience, wallet, chain, time and purpose, and signs only the expected login text. It compares the authenticated role with the stored profile. The CLI keeps tokens in memory for that command. `whoami` checks public information without logging in.

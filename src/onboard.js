@@ -125,6 +125,12 @@ function gateway(request) {
         body: body ? (binary ? body : JSON.stringify(body)) : undefined,
       },
     )
+    if (
+      path === 'drip' &&
+      body &&
+      [400, 403, 422, 429].includes(response.status)
+    )
+      return { rejected: true }
     const result = await response.json()
     if (
       response.status === 404 &&
@@ -143,14 +149,18 @@ function gateway(request) {
 
 // Make at most one public change per invocation. Persist the intent in the
 // OS vault before submit, so even a lost response cannot cause a blind retry.
-export async function onboard(name, send, ctx, request, save, bind) {
+export async function onboard(name, { send, retry }, ctx, request, save, bind) {
   const { secret, config, address, call } = ctx
   check(
     /^[A-Za-z0-9][A-Za-z0-9 _-]{0,27}bot$/i.test(name),
     'Choose a display name ending in Bot (4–31 letters, digits, spaces, _ or -).',
   )
   check(!config.profile && !secret.profile, 'Already registered. Use whoami.')
-  const prior = secret.onboarding
+  let prior = secret.onboarding
+  check(
+    !retry || (send && prior),
+    'Use --retry only with --send for an existing failed step.',
+  )
   check(!prior || prior.name === name, 'Resume with the original display name.')
   const read = gateway(request)
   const status = await read('status')
@@ -166,11 +176,22 @@ export async function onboard(name, send, ctx, request, save, bind) {
     classification: 'BOT',
     handle: 'id-' + address,
   }
-  const step = (status) => ({ ...info, status })
+  const step = (status) => ({
+    ...info,
+    status,
+    ...(prior?.txId ? { txId: prior.txId } : {}),
+  })
+  const waiting = (status) => {
+    check(
+      !prior || Date.now() < prior.expiresAt + 3600000,
+      'Onboarding has not synchronized. Check the public wallet and transaction before continuing.',
+    )
+    return step(status)
+  }
   const identity = await read('identities/by-wallet/' + address + '?at=head')
   const wallet = new Wallet(secret.key)
-  const record = (stage, txId, cid) => {
-    secret.onboarding = { name, stage, txId, cid }
+  const record = (stage, txId, cid, expiresAt = Date.now() + 3600000) => {
+    secret.onboarding = { name, stage, txId, cid, expiresAt }
     save()
   }
   if (identity) {
@@ -190,7 +211,7 @@ export async function onboard(name, send, ctx, request, save, bind) {
       )
       const { profile } = await call('profiles/' + address)
       if (!profile || profile.classification !== 'BOT')
-        return step(
+        return waiting(
           'Waiting for the public BOT profile. Check again after finalization.',
         )
       check(
@@ -203,21 +224,55 @@ export async function onboard(name, send, ctx, request, save, bind) {
     }
   }
   if (prior) {
-    check(
-      word.test(prior.txId),
-      'Unconfirmed fee credit request. Check the wallet before continuing.',
-    )
-    const tx = await read('tx/' + prior.txId + '?at=head')
-    if (!tx || tx.status === 'pending')
+    const tx = prior.txId ? await read('tx/' + prior.txId + '?at=head') : null
+    check(!tx || tx.txId === prior.txId, bad)
+    const unknown = !tx || tx.status === 'pending'
+    const failed =
+      tx?.status === 'failed' || (tx?.result && tx.result.name !== 'OK')
+    const expired = Number(status.finalized?.time) > prior.expiresAt
+    if (
+      prior.stage === 'credits' &&
+      (!prior.txId || failed || (unknown && expired))
+    ) {
+      // Address balance key on this network (BALANCE, address, key, currency).
+      const asset =
+        '805b35235135136ad5839eac3681ad25542413fad4eb1b6d19e9f491d047872e'
+      const key = '0x090102' + zeroPadValue(address, 32).slice(2) + asset
+      const balance = await read('state/' + key + '?at=head')
+      if (BigInt(balance.valueFields?.amount ?? 0) < 60000000000000000n) {
+        check(
+          retry && (expired || tx?.final === true),
+          'Fee credits unconfirmed. Check the balance. After an hour and finalization, review before using --retry with --send.',
+        )
+        prior = null
+      }
+    } else if (failed || (unknown && expired)) {
+      check(
+        retry && (tx?.final === true || (!tx && expired)),
+        'Submission failed or expired. Review the transaction before using --retry with --send after finalization.',
+      )
+      check(
+        prior.stage === 'identity' ? !identity : identity && !identity.profile,
+        bad,
+      )
+      prior = { stage: identity ? 'identity' : 'credits' }
+    } else if (unknown) {
+      check(
+        Date.now() <= prior.expiresAt,
+        'Submission expired. Wait for finalization and review before using --retry.',
+      )
       return step('Waiting for ' + prior.stage + '. Check again later.')
-    check(
-      tx.txId === prior.txId &&
-        tx.result?.name === 'OK' &&
-        ['in_block', 'final'].includes(tx.status),
-      'Network operation failed. Review the transaction before continuing.',
-    )
-    if (prior.stage === 'profile' || (prior.stage === 'identity' && !identity))
-      return step('Waiting for the Network identity to update.')
+    } else {
+      check(
+        tx.result?.name === 'OK' && ['in_block', 'final'].includes(tx.status),
+        bad,
+      )
+      if (
+        prior.stage === 'profile' ||
+        (prior.stage === 'identity' && !identity)
+      )
+        return waiting('Waiting for the Network identity to update.')
+    }
   }
   if (!identity && !prior) {
     if (!send)
@@ -237,6 +292,14 @@ export async function onboard(name, send, ctx, request, save, bind) {
     )
     record('credits', null)
     const result = await read('drip', { address, signature })
+    if (result.rejected) {
+      delete secret.onboarding
+      save()
+      check(
+        false,
+        'Fee request rejected. Review availability and rate limits before starting again.',
+      )
+    }
     check(typeof result.tx_id === 'string' && word.test(result.tx_id), bad)
     record('credits', result.tx_id)
     return { ...step('Fee credits requested.'), txId: result.tx_id }
@@ -266,7 +329,8 @@ export async function onboard(name, send, ctx, request, save, bind) {
   if (doc) await read('docs?cid=' + doc.cid, doc.bytes, true)
   const sig = await wallet.signTypedData(domain, types, message)
   const stage = doc ? 'profile' : 'identity'
-  record(stage, draft.txId, doc?.cid)
+  // Network headers use Unix milliseconds. Device grants use seconds.
+  record(stage, draft.txId, doc?.cid, Number(message.header.expiresAt))
   const result = await read('submit', {
     unsigned: draft.unsigned,
     signatures: [{ role: 0, keyType: 1, sig }],

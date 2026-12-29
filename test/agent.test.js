@@ -395,6 +395,11 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   const address = state.address
   state.name = 'id-' + address
   const writes = []
+  let rejected = true,
+    failed = false,
+    lost = false,
+    finalized = 0,
+    refuse = true
   let identity,
     draft,
     cid,
@@ -412,7 +417,14 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
     const path = url.pathname.slice(4)
     const json = Response.json
     if (path === 'status')
-      return json({ data: { head: { network }, ready: true, ruleVersion: 19 } })
+      return json({
+        data: {
+          head: { network },
+          finalized: { time: finalized },
+          ready: true,
+          ruleVersion: 19,
+        },
+      })
     if (path === 'identities/by-wallet/' + address)
       return identity
         ? json({ data: identity })
@@ -420,6 +432,22 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
             { read: { network }, error: { code: 'not_found' } },
             { status: 404 },
           )
+    if (path.startsWith('state/'))
+      return json({ data: { valueFields: { amount: '0' } } })
+    if (path.startsWith('tx/') && lost)
+      return json(
+        { read: { network }, error: { code: 'not_found' } },
+        { status: 404 },
+      )
+    if (path.startsWith('tx/') && failed)
+      return json({
+        data: {
+          txId: path.slice(3),
+          status: 'failed',
+          final: true,
+          result: { name: 'FAILED' },
+        },
+      })
     if (path.startsWith('tx/'))
       return json({
         data: {
@@ -449,6 +477,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
     }
     const b = JSON.parse(opts.body)
     if (path === 'drip') {
+      if (rejected) return json({}, { status: 429 })
       assert.equal(
         verifyMessage(
           'Send $fake6529 for fees to this wallet on the 6529 chain.\n\nWallet: ' +
@@ -511,6 +540,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
       recoverAddress(draft.txId, b.signatures[0].sig).toLowerCase(),
       address,
     )
+    if (refuse) return json({ data: { accepted: false } })
     identity = {
       principalId: principal,
       wallets: [address],
@@ -524,18 +554,33 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   await assert.rejects(cli('onboard', 'River', '--send'), /display name/)
   await cli('onboard', 'River Bot')
   assert.deepEqual(writes, [])
+  await assert.rejects(advance(), /Fee request rejected/)
+  rejected = false
   await advance()
   await assert.rejects(
     cli('onboard', 'Other Bot', '--send'),
     /original display/,
   )
   await advance()
-  assert.deepEqual(writes, ['drip'])
+  assert.deepEqual(writes, ['drip', 'drip'])
+  failed = true
+  await assert.rejects(advance(), /Fee credits unconfirmed/)
+  failed = false
   pending = false
   expensive = true
   await assert.rejects(advance(), /Unexpected/)
   expensive = false
-  await assert.rejects(advance(), /operation stopped/)
+  await assert.rejects(advance(), /Unexpected/)
+  lost = true
+  finalized = Date.now() + 60000
+  await assert.rejects(advance(), /expired/)
+  refuse = false
+  await assert.rejects(
+    cli('onboard', 'River Bot', '--send', '--retry'),
+    /operation stopped/,
+  )
+  lost = false
+  finalized = 0
   loseResponse = false
   await advance()
   state.changed = true
@@ -543,7 +588,10 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   state.changed = false
   assert.deepEqual(writes, [
     'drip',
+    'drip',
     'draft',
+    'draft',
+    'submit',
     'draft',
     'submit',
     'draft',
@@ -552,6 +600,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   ])
   assert.equal((await advance()).profileId, state.actor)
   assert.equal((await cli('whoami')).profile.handle, state.name)
+  assert.equal((await cli('inbox')).scanned, 0)
   assert.equal((await cli('auth')).classification, 'BOT')
   assert.equal(state.calls.includes('profiles'), false)
 })

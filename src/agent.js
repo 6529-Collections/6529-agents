@@ -94,7 +94,7 @@ async function register(name, send, ctx) {
   const { config, secret, call, entry, address, home } = ctx
   check(
     name === 'id-' + address || /^[A-Za-z0-9_]{3,15}$/.test(name),
-    'Choose 3–15 letters, digits or underscores.',
+    'Use 3–15 letters, digits or underscores, or id- followed by this wallet address.',
   )
   check(!config.profile, 'This wallet is registered. Use whoami.')
   check(
@@ -415,7 +415,7 @@ export async function agentCommand({
       if (cmd === 'onboard')
         return onboard(
           params[0],
-          v.send,
+          v,
           ctx,
           request,
           () => storeSecret(entry, secret),

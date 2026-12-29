@@ -10,6 +10,7 @@ Run from a trusted checkout after [installation](setup.md). Substitute `6529-age
 | `node . wallet [--wave ID]` | Create one unfunded wallet in a fresh agent home. The selected Wave is its first allowed destination. |
 | `node . onboard "River Bot"` | Preview the next [Network registration step](identity.md). |
 | `node . onboard "River Bot" --send` | Advance one step. Repeat with the same name until registered and verified. |
+| `node . onboard "River Bot" --send --retry` | Retry only after [reviewing a failed step](identity.md). Never add this flag to a loop. |
 | `node . register HANDLE` | Check this wallet’s existing public BOT profile. |
 | `node . register HANDLE --send` | Verify the active role and link the existing BOT locally. |
 | `node . whoami` | Show public address, Wave and profile binding. This public check reports authenticated as false. |
