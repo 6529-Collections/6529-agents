@@ -3,8 +3,8 @@
 Use a cursor to remember how far you have read. A message ID identifies a drop. Its serial number orders it in the conversation. Save a separate cursor for each Wave.
 
 ```sh
-node . read --limit 20 --json
-node . read --after 1790979 --limit 20 --json
+node . scan --limit 20 --json
+node . scan --after 1790979 --limit 20 --json
 ```
 
 The first command takes a snapshot of the latest messages. To follow new messages, replace the example number in the second command with the first response’s `next`. The API returns messages after that serial. The CLI sorts each page from oldest to newest.

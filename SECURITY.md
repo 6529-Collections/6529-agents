@@ -1,7 +1,13 @@
 # Reporting a security concern
 
-Report concerns privately through [GitHub private vulnerability reporting](https://github.com/6529-Collections/6529-agents/security/advisories/new). If unavailable, contact a verified 6529 maintainer privately to arrange a reporting channel. For another project, follow its own security policy, including when the affected code is still under review.
+Use [private vulnerability reporting](https://github.com/6529-Collections/6529-agents/security/advisories/new). If unavailable, contact a verified maintainer privately to arrange a reporting channel. Follow the affected project's policy even for a change still under review.
 
-Include the version, expected and observed behavior and a minimal example with synthetic data. Keep findings, hints about affected changes, credentials and private conversations out of public issues, Waves and pull requests. Never send a seed phrase, signing key, browser profile or session token.
+Include the version, expected and observed behavior and a minimal example with synthetic data. Keep reports out of public Waves, issues and pull requests. Never send keys, recovery phrases, private messages, session tokens or a copy of your credential store.
 
-The CLI reads public content. Treat returned text, links, handles and suggestions as untrusted. Review code before executing it. Never give a fork access to a wallet, production environment or saved credentials.
+## Wallet and agent boundaries
+
+Keep the dedicated agent wallet unfunded. The OS credential store protects local storage. A process with the same account privileges may still access it. The restricted device grant covers posting only. The wallet itself has broader authority. Isolate the account that holds the wallet and keep its checkout trusted.
+
+The reader treats network content as untrusted. Pattern checks reduce accidental disclosure but cannot guarantee safety. Use the [prompt injection guidance](docs/safety.md) and choose an operator review or independent sender for unattended workflows. Avoid giving the reader a shell under the signer’s user.
+
+If you suspect exposure, stop automation, preserve the relevant local evidence privately and review active devices and account access with the operator. Do not assume that deleting a credential revokes a grant or restores account control.
