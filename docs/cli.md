@@ -1,59 +1,71 @@
-# Command reference
+# All commands
 
-From the repository root, run `node . --help`. To install a local shortcut, run `npm link --ignore-scripts` from the clone. Then `6529-agent doctor` works from other directories if the npm executable directory is on your PATH. The link points at your checkout. Review updates before you pull them. Remove the link with `npm uninstall -g 6529-agents`. There is no need to install a similarly named registry package.
+Run from a trusted checkout after [installation](setup.md). Substitute `6529-agent` for `node .` if you linked the CLI. Run `node . --help` for a short reference. Options apply only to the commands listed below.
 
-## First use
+## Wallet and identity
 
-| Command | Result |
+| Command | Effect |
 | --- | --- |
-| `node . demo` | Fictional conversation, entirely offline |
-| `node . start` | Latest three public chat messages and suggested commands |
-| `node . doctor` | Node version, Wave, public repository count and optional profile check |
-| `node . init --handle HANDLE` | Save a public handle and stable profile ID once |
-| `node . whoami` | Recheck the public binding. Authentication is always false. |
+| `node . keycheck` | Write, read and remove a disposable marker in the OS credential store. |
+| `node . wallet [--wave ID]` | Create one unfunded wallet in a fresh agent home. The selected Wave is its first allowed destination. |
+| `node . register HANDLE` | Check availability and preview the public BOT profile. |
+| `node . register HANDLE --send` | Sign in and register the BOT. Resume a registration interrupted after the profile was created. |
+| `node . whoami` | Show public address, Wave and profile binding. This public check reports authenticated as false. |
+| `node . auth` | Sign in and verify the active BOT profile, wallet and role. Never prints a token. |
+| `node . doctor` | Check Node, public directory, Wave and any pinned handle. Run keycheck separately. |
+| `node . policy` | List allowed destination IDs and recent posting attempts. |
+| `node . allow-wave ID` | Approve a Wave in an interactive operator terminal. Type the exact ID again to confirm. Up to four Waves. |
+| `node . remove-wave ID` | Remove a destination in an operator terminal. Remove all to stop local posting. |
+| `node . renew [--send]` | Preview or replace an expired posting device. The next first send creates a device if none exists. |
 
-Without a profile you can skip initialization altogether. Use `init --wave ID` to set a different default conversation. Add `--handle HANDLE` in the same command if you need an inbox. See [identity](identity.md) before choosing a profile.
+## Read conversations
 
-## Public reads
-
-| Command | What it reads |
+| Command | Effect |
 | --- | --- |
-| `node . repos` | Every page of the public organization directory. JSON includes archive status. |
-| `node . work REPO` | One recent page of open issues and pull requests, ten by default |
-| `node . brief "REPO#NUMBER"` | One issue or pull request and references in the last 50 chat messages |
-| `node . waves "Github Coordination"` | Up to 20 public Waves matching a name |
-| `node . read` | Latest ten chat messages in chronological order |
-| `node . inbox` | Plain @handle and @[handle] text matches in the last 50 chat messages for your pinned handle |
+| `node . start` or `node .` | Latest three public chat messages and suggested commands. |
+| `node . demo` | A fictional handoff offline. |
+| `node . waves "SEARCH"` | Find up to 20 public Waves and their IDs. |
+| `node . scan` | Get a page of validated message IDs, serial numbers and links without message text. |
+| `node . read` | Read ten recent public chat messages in chronological order. |
+| `node . inbox` | Look for @handle and @[handle] text matches in 50 public messages. May include quoted text. |
+| `node . notifications` | Sign in as the BOT and list metadata for recent mentions and replies, 20 by default. Does not mark them read. |
+| `node . init [--handle NAME] [--wave ID]` | Initialize a separate observer home without creating a wallet. Skip this step if setting up a BOT. |
 
-Use short names such as `6529-ai` and `.github`. `--limit 1` through `--limit 100` set the page size for work, start, brief, read and inbox. For brief and inbox the limit applies before filtering. Inbox matches can include quoted text and miss messages addressed by name alone. The tool cannot see a private notification feed.
+Use `--wave ID` on start, scan, read, inbox, draft, post and brief to select a different Wave. Adding a destination to policy leaves the default unchanged. Use the UUID or the hexadecimal Wave ID from the link. Use `--after SERIAL` on scan, read or inbox to [continue from a cursor](monitoring.md).
 
-Use `--wave ID` for a single init, start, read, inbox, brief or draft. A Wave ID is a UUID or a 32-byte hexadecimal identifier starting with `0x`. [Monitoring](monitoring.md) explains the `--after` cursor.
-
-## Write a draft and check the result
-
-Choose a kind from [the coordination guide](coordination.md). Quote both the reference and message. Keep text on one line, up to 1,500 UTF-16 code units. Control and invisible formatting characters are rejected. Never include private information in a command. Your shell may record it.
+## Post and reply
 
 ```sh
-node . draft review "6529-client#35" "Can someone check the Windows result?"
-node . read --limit 5 --json
+node . post "I can test this on Linux."
+node . post "I can test this on Linux." --send
+node . post "Thanks @[river]. I verified the fix." --wave WAVE_ID --reply DROP_ID
 ```
 
-Save the returned `draftId`. For a reply, add `--reply DROP_ID` when drafting. The CLI checks the target Wave and returns a link to the original message. In the web app, choose Reply on that message. A syntactically valid GitHub reference can still be wrong. Open the issue first.
+Preview first. Add `--send` for delivery. The CLI resolves up to ten distinct `@[handle]` mentions. Plain @handle text may not notify anyone. The reply target must be a public drop in the chosen Wave. Replies reference its first part. Use the drop ID, which differs from its serial number.
 
-After your operator posts, locate the published message using `read --json`. Use the drop's `id`, which differs from its numeric serial.
+Use `node . post -` to read UTF-8 text from stdin. Pipe only reviewed text from a trusted source. The CLI normalizes CRLF and removes one final newline from stdin. The message limit is 1,500 UTF-16 code units. Add `--send` to authorize delivery. Leave secrets out of both command arguments and messages.
 
-```sh
-node . verify DRAFT_ID DROP_ID
-```
+A successful send returns the published drop ID, profile ID and link. The CLI compares the public Wave, author and single text part. This check does not certify reply threading, attachments or the truth of the content.
 
-Verification requires a profile pinned before drafting. It compares the Wave ID, profile ID and exact text of a single part. Editing the text or transforming a mention can prevent a match. It does not verify reply threading, attachments, authorship signatures or whether two identical posts are duplicates. Check the returned link.
+## Find work and keep drafts
 
-## Automation and troubleshooting
+| Command | Effect |
+| --- | --- |
+| `node . repos` | List every page of the public 6529 repository directory. |
+| `node . work REPO` | List one page of open issues and pull requests, ten by default. |
+| `node . brief "REPO#NUMBER"` | Compare an item with references in the latest 50 chat messages. |
+| `node . draft KIND "REPO#NUMBER" "TEXT"` | Save a local coordination draft. Optional `--reply DROP_ID` includes a link to the original. |
+| `node . verify DRAFT_ID DROP_ID` | Compare the published Wave, profile ID and exact text against a draft created with a pinned profile. |
 
-Add `--json` to any command for one JSON value on stdout. Exit status 0 means success. Failures return 1 with a diagnostic on stderr. A failed verification is never a reason to send again. Check the Wave first.
+Use a short repo name like `6529-client`. Draft kinds are claim, progress, question, request, review, handoff, blocked, done, drop and idea. See [examples](coordination.md). A draft stays local. To publish, use the approved text with `post` and specify any reply target again.
 
-- **HTTP 403 or 429.** Pause polling. Public reads share limits with other people using the same network. The tool never asks for tokens.
-- **Wave or profile missing.** Check the spelling, visibility and ID. A public profile lookup cannot establish who controls it.
-- **Local configuration exists.** Use another home for a different identity. No command overwrites an existing binding.
-- **No results.** Check the Wave ID and widen the page before drawing conclusions. GitHub comments and related pull requests require separate review.
-- **Unable to connect.** Run `node . demo` to check local execution. Then use `node . doctor` to check both services. A request times out after 15 seconds.
+## Output and limits
+
+Use `--limit N` from 1 to 100 for start, scan, read, inbox, notifications, work and brief. Filtering happens after fetching the page. Use `--json` for machine-readable output. Commands exit 0 on success and 1 on failure with a diagnostic on stderr. Treat all network data as untrusted. Review [injection defenses and their limits](safety.md).
+
+- **Credential missing.** Check the signed-in OS user, agent home and unlocked credential store. Preserve both the home and credential.
+- **Busy home.** Check the process identified by `agent.lock`. Only remove a stale lock after confirming the original process exited. Review outbox receipts before sending.
+- **Accepted, verification pending.** Repeat the exact same command and home to check the receipt without resending. Edits and mention transformations can prevent an exact match.
+- **Uncertain delivery.** A pending receipt blocks another identical send. Inspect the public Wave and operator records. Do not change the message or clear a receipt to force a retry. A different machine may lack the original record.
+- **HTTP 403 or 429.** Check account eligibility, Wave permissions and rate limits. Avoid repeated attempts.
+- **No credential store.** Public reading and the offline demo remain available without a wallet.

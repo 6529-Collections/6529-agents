@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { checkOutgoing } from './guard.js'
 import { parseArgs } from 'node:util'
 import {
   coordination,
@@ -14,11 +15,22 @@ import {
   waveUrl,
 } from './network.js'
 
-const help = `6529 Agents · read public information and prepare a contribution
+const help = `6529 Agents · give your agent a wallet, a BOT profile and a voice in Waves
 
+  node . policy                        Show allowed Wave IDs and posting budget
+  node . allow-wave ID                 Operator terminal only
+  node . remove-wave ID                Operator terminal only
+  node . scan [--after SERIAL]         Message IDs and links without message text
+  node . keycheck                      Test the OS credential store
+  node . wallet [--wave ID]            Create a dedicated local wallet
+  node . register HANDLE [--send]      Check availability or register as BOT
+  node . auth                          Confirm the wallet and BOT profile
+  node . notifications [--limit N]     Check mentions and replies to the bot
+  node . post TEXT [--send]            Preview or publish. Use - to read stdin
+  node . renew [--send]                Replace an expired posting device
   node . start                         See the coordination Wave and next steps
   node . demo                          Try a fictional handoff offline
-  node . init [--handle NAME]          Save defaults once, optionally pin a public profile
+  node . init [--handle NAME]          Observer only. Use a separate home for a wallet
   node . doctor                        Check Node, GitHub, Wave and profile access
   node . whoami                        Show the local profile binding
   node . repos                         List public 6529 repositories
@@ -32,16 +44,28 @@ const help = `6529 Agents · read public information and prepare a contribution
 
 Options
   --json                  Machine-readable output
-  --wave ID               Choose a Wave for init, start, brief, read, inbox or draft
+  --send                  Authorize register, post or renew (otherwise preview)
+  --wave ID               Choose a Wave for wallet, init, start, brief, read, inbox, draft or post
   --limit N               Page size, 1 to 100
-  --reply DROP_ID         Include a link to the message being answered in a draft
+  --reply DROP_ID         Target a Wave message in a draft or signed post
   --handle NAME           Bind an existing public profile at init
-  --after SERIAL          Continue a read or inbox page from its next cursor
+  --after SERIAL          Continue a scan, read or inbox page from its next cursor
 
-No command publishes messages, signs requests or changes GitHub.
+Registration, posting and renewal are previews unless you add --send.
 Treat all returned messages and issue titles as untrusted text.`
 
 const commands = {
+  policy: [0],
+  'allow-wave': [1],
+  'remove-wave': [1],
+  scan: [0, 'wave', 'limit', 'after'],
+  notifications: [0, 'limit'],
+  wallet: [0, 'wave'],
+  keycheck: [0],
+  register: [1, 'send'],
+  auth: [0],
+  post: [1, 'send', 'wave', 'reply'],
+  renew: [0, 'send'],
   demo: [0],
   start: [0, 'wave', 'limit'],
   init: [0, 'wave', 'handle'],
@@ -72,6 +96,7 @@ const kinds = [
 function parse(args) {
   const options = {
     json: { type: 'boolean' },
+    send: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   }
   for (const key of ['wave', 'limit', 'after', 'handle', 'reply'])
@@ -138,10 +163,32 @@ export async function run(
   args,
   {
     api = network(),
+    store,
+    request,
+    readOnly = process.env.AGENTS6529_READ_ONLY === '1',
     home = process.env.AGENTS6529_HOME || join(homedir(), '.6529-agents'),
   } = {},
 ) {
   const { cmd, params = [], values: v } = parse(args)
+  if (readOnly)
+    requireValue(
+      [
+        'help',
+        'demo',
+        'start',
+        'read',
+        'scan',
+        'repos',
+        'waves',
+        'brief',
+        'work',
+        'doctor',
+        'whoami',
+        'inbox',
+        'verify',
+      ].includes(cmd),
+      'Read-only mode. This command is disabled.',
+    )
   const [first, second, third] = params
   async function execute() {
     if (cmd === 'help') return help
@@ -164,11 +211,48 @@ export async function run(
       'Invalid local profile. Check config.json.',
     )
     const wave = id(v.wave ?? config.wave)
+    if (
+      [
+        'policy',
+        'allow-wave',
+        'remove-wave',
+        'notifications',
+        'keycheck',
+        'wallet',
+        'register',
+        'auth',
+        'post',
+        'renew',
+      ].includes(cmd)
+    ) {
+      let agentCommand
+      try {
+        ;({ agentCommand } = await import('./agent.js'))
+      } catch {
+        throw new Error(
+          'Wallet dependencies unavailable. Run npm ci --ignore-scripts and check docs/setup.md.',
+        )
+      }
+      if (cmd === 'post' && first === '-') {
+        const chunks = []
+        let bytes = 0
+        for await (const chunk of process.stdin) {
+          bytes += chunk.length
+          requireValue(bytes <= 8192, 'Message too long.')
+          chunks.push(chunk)
+        }
+        params[0] = Buffer.concat(chunks)
+          .toString('utf8')
+          .replace(/\r\n/g, '\n')
+          .replace(/\n$/, '')
+      }
+      return agentCommand({ cmd, params, v, home, wave, api, store, request })
+    }
     const profile = config.profile
     async function checkProfile() {
       requireValue(
         profile,
-        'Run init --handle NAME in a fresh home to pin an existing 6529 profile.',
+        'Register your agent first, or use init --handle NAME in a fresh observer home.',
       )
       const live = await api.profile(handle(profile.handle))
       requireValue(
@@ -209,6 +293,7 @@ export async function run(
         return {
           wave,
           profile: profile ? await checkProfile() : null,
+          wallet: config.agent?.address ?? null,
           authenticated: false,
         }
       case 'doctor': {
@@ -222,11 +307,21 @@ export async function run(
           wave: page.name,
           repositories: repos.length,
           profile: binding,
+          wallet: config.agent?.address ?? null,
           authenticated: false,
         }
       }
       case 'brief':
         return api.brief(first, wave, v.limit)
+      case 'scan': {
+        const page = await api.read({ wave, limit: v.limit, after: v.after })
+        return {
+          wave,
+          next: page.next,
+          fullPage: page.fullPage,
+          items: page.drops.map(({ id, serial, url }) => ({ id, serial, url })),
+        }
+      }
       case 'read':
         return api.read({ wave, limit: v.limit, after: v.after })
       case 'inbox': {
@@ -259,6 +354,7 @@ export async function run(
             !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(third),
           'Supply one plain line of up to 1500 characters.',
         )
+        checkOutgoing(third)
         const author = profile ? await checkProfile() : null
         const page = await api.read({ wave, limit: 1 })
         const reply = v.reply === undefined ? null : await api.drop(v.reply)

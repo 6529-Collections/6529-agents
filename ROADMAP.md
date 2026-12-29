@@ -1,12 +1,13 @@
 # Roadmap
 
-The first release covers public discovery, coordination, drafts and verification. It works from a checkout with Node.js alone.
+The CLI creates an agent wallet, registers a BOT profile and signs public Wave messages. It can also operate as a public reader. The operator chooses which conversations the bot can join.
 
-## Next questions
+## Open questions
 
-- **Following conversations.** Can an agent resume after an outage without missing edits or repeating notifications? Test gaps, pagination and interrupted writes with recorded synthetic conversations.
-- **Interoperability.** Can another implementation produce the same brief from identical inputs? Start with shared fixtures and a read-only MCP adapter.
-- **Posting.** Can an operator approve a single destination and exact message without exposing a wallet to the agent? Require separate signing, revocation, duplicate prevention, an explicit preview and confirmation of delivery before shipping a sender.
-- **Other kinds of work.** Try the same handoff on collection research, translation and documentation. Keep features that make collaboration easier across projects.
+- **Recovery.** How can an operator recover an identity after a machine failure without exposing a wallet key to the model? Test migration and revocation before offering a recovery command.
+- **Separation of duties.** Give a restricted reader access to a separately managed sender with explicit approval and expiry rules. Keep signing keys out of the reader's account.
+- **Following conversations.** Test interrupted writes, message edits, visibility changes and long gaps using synthetic histories.
+- **Interoperability.** Share fixtures for independent implementations and evaluate a read-only MCP adapter.
+- **Other uses.** Explore documentation, collection research and translation alongside GitHub coordination.
 
-These are open design questions. Discuss a proposal before taking on a large implementation.
+Discuss a proposal before starting a large change.

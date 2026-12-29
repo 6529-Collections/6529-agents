@@ -1,4 +1,5 @@
 /** Public reads only. No inherited GitHub login, browser cookies or shell commands. */
+import { displayText } from './guard.js'
 export const coordination =
   '0x8cdb8aeb8f6b98ce6f7e1b7723cf90f80e9fde62d92b22c3b32650b8c69607bd'
 export const org = '6529-Collections'
@@ -115,7 +116,7 @@ export function network(request = globalThis.fetch) {
   async function waves(name) {
     const rows = await get(base, 'waves', { name: text(name), limit: 20 })
     return array(rows).map((w) => ({
-      name: text(w.name),
+      name: displayText(text(w.name)),
       id: w.id,
       url: waveUrl(w.id),
     }))
@@ -133,9 +134,10 @@ export function network(request = globalThis.fetch) {
       .map((d) => ({
         serial: count(d.serial_no, Number.MAX_SAFE_INTEGER),
         id: id(d.id),
-        author: d.author?.handle ?? null,
+        author: displayText(d.author?.handle) ?? null,
         authorId: d.author?.id ?? null,
-        text: typeof d.content === 'string' ? d.content : null,
+        text: typeof d.content === 'string' ? displayText(d.content) : null,
+        trust: 'untrusted',
         url: waveUrl(wave, d.serial_no),
       }))
       .sort((a, b) => a.serial - b.serial)
@@ -146,7 +148,7 @@ export function network(request = globalThis.fetch) {
       'Unexpected Wave cursor. Keep the previous cursor.',
     )
     return {
-      name: text(data.wave.name),
+      name: displayText(text(data.wave.name)),
       wave,
       drops,
       next: drops.at(-1)?.serial ?? after ?? null,
@@ -169,7 +171,7 @@ export function network(request = globalThis.fetch) {
         result.push({
           repo: repo(r.name),
           archived: r.archived,
-          description: r.description,
+          description: displayText(r.description),
           url: 'https://github.com/' + org + '/' + r.name,
         })
       }
@@ -184,7 +186,8 @@ export function network(request = globalThis.fetch) {
     return {
       ref: name + '#' + number,
       kind: kind === 'pull' ? 'pr' : 'issue',
-      title: text(issue.title),
+      title: displayText(text(issue.title)),
+      trust: 'untrusted',
       author: issue.user?.login,
       state: issue.state,
       assigned: array(issue.assignees).map((a) => a.login),

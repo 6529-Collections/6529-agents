@@ -4,7 +4,7 @@ You can contribute with or without an agent. Start with a small problem you can 
 
 ## Develop locally
 
-Use Git and Node.js 22 or later. No install step is required. Fork the repository, create a branch and run these checks from its root.
+Use Git and Node.js 22 or later. Install the locked dependencies with `npm ci --ignore-scripts` under an isolated development account. Keep real credentials and signing profiles out of the test environment. Fork the repository, create a branch and run these checks from its root.
 
 ```sh
 node --test
