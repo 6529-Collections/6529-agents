@@ -481,6 +481,25 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
           raw.includes('BOT') &&
           raw.includes('River Bot'),
       )
+      // Byte for byte: schema, identity, version 1, no predecessor, a nonce,
+      // then the sorted fields.
+      const text = (v) => {
+        const size = Buffer.alloc(4)
+        size.writeUInt32BE(Buffer.byteLength(v))
+        return Buffer.concat([size, Buffer.from(v)])
+      }
+      const start = Buffer.concat([
+        text('6529.ProfileDoc.v1'),
+        Buffer.from(principal.slice(2), 'hex'),
+        Buffer.from('0000000100000000', 'hex'),
+      ])
+      const end = Buffer.concat([
+        Buffer.from('00000002', 'hex'),
+        ...['classification', 'BOT', 'displayName', 'River Bot'].map(text),
+      ])
+      assert.deepEqual(raw.subarray(0, start.length), start)
+      const at = start.length + 32
+      assert.deepEqual(raw.subarray(at, at + end.length), end)
       return json({ cid })
     }
     const b = JSON.parse(opts.body)
@@ -600,6 +619,10 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   finalized = 0
   loseResponse = false
   ruleVersion = 20
+  // A second wallet could act for the identity too, so nothing is published.
+  identity.wallets = [address, '0x' + 'b2'.repeat(20)]
+  await assert.rejects(advance(), /Existing identity differs/)
+  identity.wallets = [address]
   await advance()
   state.changed = true
   assert.match((await advance()).status, /Waiting/)
