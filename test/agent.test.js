@@ -395,6 +395,8 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   const address = state.address
   state.name = 'id-' + address
   const writes = []
+  let ruleVersion = 19
+  let draftRule
   let noBalance = true
   let rejected = true,
     failed = false,
@@ -423,7 +425,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
           head: { network },
           finalized: { time: finalized },
           ready: true,
-          ruleVersion: 19,
+          ruleVersion,
         },
       })
     if (path === 'identities/by-wallet/' + address)
@@ -508,7 +510,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
         ),
       }
       const header = {
-        ruleVersion: 19,
+        ruleVersion: draftRule ?? ruleVersion,
         principal: b.principal ?? zero,
         keyType: 1,
         keyId: zeroPadValue(address, 32),
@@ -559,6 +561,9 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   const advance = () => cli('onboard', 'River Bot', '--send')
   await assert.rejects(cli('onboard', 'River', '--send'), /display name/)
   await cli('onboard', 'River Bot')
+  ruleVersion = 21
+  await assert.rejects(advance(), /Update 6529-agents/)
+  ruleVersion = 19
   assert.deepEqual(writes, [])
   await assert.rejects(advance(), /Fee request rejected/)
   rejected = false
@@ -575,6 +580,10 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   await assert.rejects(advance(), /Fee credits unconfirmed/)
   failed = false
   pending = false
+  draftRule = 20
+  await assert.rejects(advance(), /Unexpected/)
+  assert.deepEqual(writes, ['drip', 'drip', 'draft'])
+  draftRule = undefined
   expensive = true
   await assert.rejects(advance(), /Unexpected/)
   expensive = false
@@ -590,6 +599,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   lost = false
   finalized = 0
   loseResponse = false
+  ruleVersion = 20
   await advance()
   state.changed = true
   assert.match((await advance()).status, /Waiting/)
@@ -597,6 +607,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   assert.deepEqual(writes, [
     'drip',
     'drip',
+    'draft',
     'draft',
     'draft',
     'submit',

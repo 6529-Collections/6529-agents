@@ -30,7 +30,15 @@ const fields = (s) =>
 const header = fields(
   'uint32 ruleVersion,bytes32 principal,uint8 keyType,bytes32 keyId,bytes32 authRef,uint32 nonceLane,uint64 nonce,uint64 notBefore,uint64 expiresAt,uint64 ethRefNumber,bytes32 ethRefHash,uint8 feeMode,bytes32 sponsorRef,uint128 maxFee,uint64 maxWork,uint128 tipPerRU',
 )
-export function checkedDraft(d, address, principal, cid) {
+function checkRule(version) {
+  check(
+    version === 19 || version === 20,
+    'Unsupported Network rules. Update 6529-agents and try again with the same wallet.',
+  )
+}
+
+export function checkedDraft(d, address, principal, cid, ruleVersion) {
+  checkRule(ruleVersion)
   const create = principal === null
   const type = create ? 'IdentityCreate' : 'ProfileReplace'
   const body = create
@@ -54,7 +62,7 @@ export function checkedDraft(d, address, principal, cid) {
       equal(d.typedData.message, message) &&
       equal(d.signatures, [{ role: 0, keyType: 1, signer: address }]) &&
       equal(d.feePayer, { kind: 'wallet', account: address }) &&
-      h.ruleVersion === 19 &&
+      h.ruleVersion === ruleVersion &&
       h.keyType === 1 &&
       h.keyId === zeroPadValue(address, 32) &&
       h.principal === (principal ?? zero) &&
@@ -169,10 +177,10 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
   check(
     status.ready &&
       Number.isSafeInteger(status.finalized?.time) &&
-      status.head.network === network &&
-      status.ruleVersion === 19,
+      status.head.network === network,
     bad,
   )
+  checkRule(status.ruleVersion)
   const info = {
     address,
     proposedDisplayName: name,
@@ -328,7 +336,13 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
       ? { expectedVersion: 0, docCid: doc.cid }
       : { legacyId: null, handle: '', profileDocCid: '0x' },
   })
-  const { types, message } = checkedDraft(draft, address, principal, doc?.cid)
+  const { types, message } = checkedDraft(
+    draft,
+    address,
+    principal,
+    doc?.cid,
+    status.ruleVersion,
+  )
   if (doc) await read('docs?cid=' + doc.cid, doc.bytes, true)
   const sig = await wallet.signTypedData(domain, types, message)
   const stage = doc ? 'profile' : 'identity'
