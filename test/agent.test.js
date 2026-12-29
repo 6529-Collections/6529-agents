@@ -63,12 +63,15 @@ async function fixture(t) {
   const state = {
     calls: [],
     name: 'riverbot',
+    registered: true,
     actor: randomUUID(),
     other: randomUUID(),
     msg: randomUUID(),
     reply: randomUUID(),
   }
   const request = async (url, opts) => {
+    if (url.origin === 'https://gateway.6529.io')
+      return state.gateway(url, opts)
     assert.equal(url.origin, 'https://api.6529.io')
     assert.equal(opts.redirect, 'error')
     const path = url.pathname.slice(5)
@@ -81,7 +84,6 @@ async function fixture(t) {
       primary_wallet: state.address,
       classification: 'BOT',
     }
-    if (path.endsWith('/availability')) return json({ available: true })
     if (path === 'auth/session-nonce') {
       state.challenge = challenge(state.address)
       return json({
@@ -110,13 +112,10 @@ async function fixture(t) {
           '.only',
       })
     }
-    if (path === 'profiles') {
-      assert.deepEqual(body, { handle: state.name, classification: 'BOT' })
-      state.registered = true
-      if (state.lostRegistration) throw new Error('private response')
-      return json({ ...p, id: state.actor })
-    }
-    if (path === 'profiles/riverbot')
+    if (
+      path === 'profiles/' + state.name ||
+      path === 'profiles/' + state.address
+    )
       return json({
         profile: { ...p, classification: state.changed ? 'PSEUDONYM' : 'BOT' },
       })
@@ -206,8 +205,8 @@ test('wallet persists outside JSON, previews are public reads, login verifies BO
   assert.equal(state.calls.length, 0)
   assert.equal((await cli('whoami')).wallet, state.address)
   await assert.rejects(cli('wallet'), /already/)
-  assert.equal((await cli('register', 'riverbot')).available, true)
-  assert.deepEqual(state.calls, ['profiles/riverbot/availability'])
+  assert.equal((await cli('register', 'riverbot')).handle, 'riverbot')
+  assert.deepEqual(state.calls, ['profiles/riverbot'])
   await cli('register', 'riverbot', '--send')
   assert.equal((await cli('auth')).classification, 'BOT')
   assert.deepEqual((await cli('notifications')).notifications, [])
@@ -244,18 +243,19 @@ test('uncertain delivery never silently repeats the public write', async (t) => 
   assert.equal(state.calls.filter((p) => p === 'drops').length, 1)
 })
 
-test('resuming interrupted registration cannot rename an existing profile', async (t) => {
+test('binding requires the matching authenticated role and cannot rename a profile', async (t) => {
   const { cli, state } = await fixture(t)
-  state.lostRegistration = true
+  state.registered = false
   await assert.rejects(
     cli('register', 'riverbot', '--send'),
-    /Agent operation stopped/,
+    /Authenticated role/,
   )
+  state.registered = true
   assert.equal(
     (await cli('register', 'riverbot', '--send')).profileId,
     state.actor,
   )
-  assert.equal(state.calls.filter((p) => p === 'profiles').length, 1)
+  assert.equal(state.calls.filter((p) => p === 'profiles').length, 0)
 })
 
 test('wrong actor, classification, destination, revoked grant or lock stops a post', async (t) => {
@@ -339,6 +339,7 @@ test('read-only workers cannot open the signer or change local state', async (t)
   for (const args of [
     ['wallet'],
     ['keycheck'],
+    ['onboard', 'River Bot', '--send'],
     ['register', 'riverbot', '--send'],
     ['post', 'hi', '--send'],
     ['auth'],
@@ -381,4 +382,176 @@ test('unknown key store errors never become CLI diagnostics', async (t) => {
     }),
     (err) => !err.message.includes('untrusted keyring detail'),
   )
+})
+
+test('Network onboarding resumes without duplicate writes and verifies a wallet-based BOT', async (t) => {
+  const { cli, state } = await fixture(t)
+  const { zeroPadValue, sha256, recoverAddress } = await import('ethers')
+  const network =
+    '0xf2da16732d8b1807cf341522824d9942be9c3d21def66ac1ee79610191c7dedf'
+  const domain = { name: '6529 Network', version: '1', salt: network }
+  const principal = '0x' + 'ab'.repeat(32)
+  const zero = '0x' + '00'.repeat(32)
+  const address = state.address
+  state.name = 'id-' + address
+  const writes = []
+  let identity,
+    draft,
+    cid,
+    pending = true,
+    expensive = false,
+    loseResponse = true
+  const schema = (s) =>
+    s.split(',').map((pair) => {
+      const [type, name] = pair.split(' ')
+      return { type, name }
+    })
+  state.gateway = async (url, opts) => {
+    assert.equal(opts.redirect, 'error')
+    assert.equal(opts.headers.Authorization, undefined)
+    const path = url.pathname.slice(4)
+    const json = Response.json
+    if (path === 'status')
+      return json({ data: { head: { network }, ready: true, ruleVersion: 19 } })
+    if (path === 'identities/by-wallet/' + address)
+      return identity
+        ? json({ data: identity })
+        : json(
+            { read: { network }, error: { code: 'not_found' } },
+            { status: 404 },
+          )
+    if (path.startsWith('tx/'))
+      return json({
+        data: {
+          txId: path.slice(3),
+          status: pending ? 'pending' : 'in_block',
+          result: { name: 'OK' },
+        },
+      })
+    if (path === 'drip' && opts.method === 'GET')
+      return json({
+        open: true,
+        unit: '$fake6529 base units',
+        amount: '100000000000000000',
+      })
+    assert.equal(opts.method, 'POST')
+    writes.push(path)
+    if (path === 'docs') {
+      cid = '0x01551220' + sha256(opts.body).slice(2)
+      assert.equal(url.searchParams.get('cid'), cid)
+      const raw = Buffer.from(opts.body)
+      assert.ok(
+        raw.includes('classification') &&
+          raw.includes('BOT') &&
+          raw.includes('River Bot'),
+      )
+      return json({ cid })
+    }
+    const b = JSON.parse(opts.body)
+    if (path === 'drip') {
+      assert.equal(
+        verifyMessage(
+          'Send $fake6529 for fees to this wallet on the 6529 chain.\n\nWallet: ' +
+            address,
+          b.signature,
+        ).toLowerCase(),
+        address,
+      )
+      return json({ tx_id: '0x' + '11'.repeat(32) })
+    }
+    if (path === 'draft') {
+      const type = identity ? 'ProfileReplace' : 'IdentityCreate'
+      const types = {
+        [type]: schema('TxHeader header,' + type + 'Body body'),
+        [type + 'Body']: schema(
+          identity
+            ? 'uint32 expectedVersion,bytes docCid'
+            : 'bytes16 legacyId,string handle,bytes profileDocCid',
+        ),
+        TxHeader: schema(
+          'uint32 ruleVersion,bytes32 principal,uint8 keyType,bytes32 keyId,bytes32 authRef,uint32 nonceLane,uint64 nonce,uint64 notBefore,uint64 expiresAt,uint64 ethRefNumber,bytes32 ethRefHash,uint8 feeMode,bytes32 sponsorRef,uint128 maxFee,uint64 maxWork,uint128 tipPerRU',
+        ),
+      }
+      const header = {
+        ruleVersion: 19,
+        principal: b.principal ?? zero,
+        keyType: 1,
+        keyId: zeroPadValue(address, 32),
+        authRef: zero,
+        nonceLane: 0,
+        nonce: 0,
+        notBefore: 0,
+        expiresAt: Date.now() + 30000,
+        ethRefNumber: 0,
+        ethRefHash: zero,
+        feeMode: 3,
+        sponsorRef: zero,
+        maxFee: expensive ? '30000000000000001' : '1234',
+        maxWork: '234',
+        tipPerRU: '0',
+      }
+      const message = {
+        header,
+        body: identity
+          ? b.body
+          : { ...b.body, legacyId: '0x' + '00'.repeat(16) },
+      }
+      draft = {
+        opName: b.opType,
+        typedData: { domain, primaryType: type, message, types },
+        signatures: [{ role: 0, keyType: 1, signer: address }],
+        unsigned: '0x11',
+        feePayer: { kind: 'wallet', account: address },
+        txId: TypedDataEncoder.hash(domain, types, message),
+      }
+      return json({ data: draft })
+    }
+    assert.equal(path, 'submit')
+    assert.equal(
+      recoverAddress(draft.txId, b.signatures[0].sig).toLowerCase(),
+      address,
+    )
+    identity = {
+      principalId: principal,
+      wallets: [address],
+      handle: null,
+      profile: cid ? { docCid: cid } : null,
+    }
+    if (loseResponse) throw new Error('unconfirmed')
+    return json({ data: { txId: draft.txId, accepted: true } })
+  }
+  const advance = () => cli('onboard', 'River Bot', '--send')
+  await assert.rejects(cli('onboard', 'River', '--send'), /display name/)
+  await cli('onboard', 'River Bot')
+  assert.deepEqual(writes, [])
+  await advance()
+  await assert.rejects(
+    cli('onboard', 'Other Bot', '--send'),
+    /original display/,
+  )
+  await advance()
+  assert.deepEqual(writes, ['drip'])
+  pending = false
+  expensive = true
+  await assert.rejects(advance(), /Unexpected/)
+  expensive = false
+  await assert.rejects(advance(), /operation stopped/)
+  loseResponse = false
+  await advance()
+  state.changed = true
+  assert.match((await advance()).status, /Waiting/)
+  state.changed = false
+  assert.deepEqual(writes, [
+    'drip',
+    'draft',
+    'draft',
+    'submit',
+    'draft',
+    'docs',
+    'submit',
+  ])
+  assert.equal((await advance()).profileId, state.actor)
+  assert.equal((await cli('whoami')).profile.handle, state.name)
+  assert.equal((await cli('auth')).classification, 'BOT')
+  assert.equal(state.calls.includes('profiles'), false)
 })

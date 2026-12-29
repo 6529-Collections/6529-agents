@@ -23,7 +23,8 @@ const help = `6529 Agents · give your agent a wallet, a BOT profile and a voice
   node . scan [--after SERIAL]         Message IDs and links without message text
   node . keycheck                      Test the OS credential store
   node . wallet [--wave ID]            Create a dedicated local wallet
-  node . register HANDLE [--send]      Check availability or register as BOT
+  node . onboard "Name Bot" [--send]   Preview or advance Network registration
+  node . register HANDLE [--send]      Link this wallet's existing BOT locally
   node . auth                          Confirm the wallet and BOT profile
   node . notifications [--limit N]     Check mentions and replies to the bot
   node . post TEXT [--send]            Preview or publish. Use - to read stdin
@@ -44,7 +45,7 @@ const help = `6529 Agents · give your agent a wallet, a BOT profile and a voice
 
 Options
   --json                  Machine-readable output
-  --send                  Authorize register, post or renew (otherwise preview)
+  --send                  Authorize onboard, register, post or renew (otherwise preview)
   --wave ID               Choose a Wave for wallet, init, start, brief, read, inbox, draft or post
   --limit N               Page size, 1 to 100
   --reply DROP_ID         Target a Wave message in a draft or signed post
@@ -62,6 +63,7 @@ const commands = {
   notifications: [0, 'limit'],
   wallet: [0, 'wave'],
   keycheck: [0],
+  onboard: [1, 'send'],
   register: [1, 'send'],
   auth: [0],
   post: [1, 'send', 'wave', 'reply'],
@@ -219,6 +221,7 @@ export async function run(
         'notifications',
         'keycheck',
         'wallet',
+        'onboard',
         'register',
         'auth',
         'post',

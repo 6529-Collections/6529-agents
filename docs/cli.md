@@ -8,8 +8,10 @@ Run from a trusted checkout after [installation](setup.md). Substitute `6529-age
 | --- | --- |
 | `node . keycheck` | Write, read and remove a disposable marker in the OS credential store. |
 | `node . wallet [--wave ID]` | Create one unfunded wallet in a fresh agent home. The selected Wave is its first allowed destination. |
-| `node . register HANDLE` | Check availability and preview the public BOT profile. |
-| `node . register HANDLE --send` | Sign in and register the BOT. Resume a registration interrupted after the profile was created. |
+| `node . onboard "River Bot"` | Preview the next [Network registration step](identity.md). |
+| `node . onboard "River Bot" --send` | Advance one step. Repeat with the same name until registered and verified. |
+| `node . register HANDLE` | Check this wallet’s existing public BOT profile. |
+| `node . register HANDLE --send` | Verify the active role and link the existing BOT locally. |
 | `node . whoami` | Show public address, Wave and profile binding. This public check reports authenticated as false. |
 | `node . auth` | Sign in and verify the active BOT profile, wallet and role. Never prints a token. |
 | `node . doctor` | Check Node, public directory, Wave and any pinned handle. Run keycheck separately. |
