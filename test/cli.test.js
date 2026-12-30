@@ -123,6 +123,35 @@ test('a short reference never claims a longer issue', async (t) => {
   assert.equal((await cli('work', 'demo'))[0].url, result.item.url)
 })
 
+test('brief finds links, spaced references and lists of one repository', async (t) => {
+  const { cli, fixtures } = await setup(t)
+  const github = 'https://github.com/' + org + '/'
+  const found = [
+    '[done] Ready for review: ' + github + 'demo/pull/7',
+    'See ' + github + 'Demo/issues/7#issuecomment-1.',
+    'demo #7: I can reproduce this',
+    '[done] ' + org + '/demo#5, #6 and #7 work',
+    '[done] demo#5/6/7, all checked',
+  ]
+  const other = [
+    github + 'demo/pull/71',
+    github + 'demo-app/pull/7',
+    'https://github.com/someone/demo/pull/7',
+    'demo#6, 7 of 7 tests pass',
+    'demo#6, other#7',
+    'mydemo#7 my-demo #7 demo#7-1 demo#7.1',
+  ]
+  fixtures['/api/v2/waves/' + coordination + '/drops'] = page(
+    ...found,
+    ...other,
+  )
+  const { matches } = await cli('brief', 'demo#7')
+  assert.deepEqual(
+    matches.map((x) => x.text),
+    found,
+  )
+})
+
 test('a local draft is verified against author, text and destination', async (t) => {
   const { cli, home, fixtures } = await setup(t)
   await cli('init', '--handle', 'river')
