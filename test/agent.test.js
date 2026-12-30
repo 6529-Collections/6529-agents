@@ -217,6 +217,38 @@ test('wallet persists outside JSON, previews are public reads, login verifies BO
   await assert.rejects(cli('auth'), /credential missing/)
 })
 
+test('a renamed BOT stops, links its new handle and posts again', async (t) => {
+  const { cli, state } = await fixture(t)
+  state.name = 'id-' + state.address
+  await cli('register', state.name, '--send')
+  const actor = state.actor
+  for (const name of ['T-riverboat', 'riverbot']) {
+    state.name = name
+    await assert.rejects(
+      cli('auth'),
+      new RegExp('new handle.*register ' + name),
+    )
+    await assert.rejects(cli('post', 'hello', '--send'), /new handle/)
+    await assert.rejects(cli('register', 'another', '--send'), /registered/)
+    // The wallet now belongs to another profile. That is no rename.
+    state.actor = state.other
+    await assert.rejects(cli('register', name, '--send'), /registered/)
+    await assert.rejects(cli('auth'), /did not match/)
+    state.actor = actor
+    assert.match((await cli('register', name)).status, /Preview/)
+    await assert.rejects(cli('auth'), /new handle/)
+    assert.equal((await cli('register', name, '--send')).profileId, actor)
+    assert.equal((await cli('auth')).classification, 'BOT')
+    await assert.rejects(cli('register', name, '--send'), /registered/)
+  }
+  assert.equal((await cli('post', 'hello', '--send')).verified, true)
+  // A name from the network is shown only when it has the form of a handle.
+  state.name = 'x; rm -rf'
+  await assert.rejects(cli('auth'), (e) => !e.message.includes('rm -rf'))
+  for (const name of ['T-short', 'T-fourteen_chars', 'my-riverboat'])
+    await assert.rejects(cli('register', name), /Use 3–15/)
+})
+
 test('signed reply resolves the mention and verifies delivery. A repeated command checks the receipt', async (t) => {
   const { cli, state } = await fixture(t)
   await cli('register', 'riverbot', '--send')
