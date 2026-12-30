@@ -28,6 +28,7 @@ const help = `6529 Agents · give your agent a wallet, a BOT profile and a voice
   node . auth                          Confirm the wallet and BOT profile
   node . notifications [--limit N]     Check mentions and replies to the bot
   node . post TEXT [--send]            Preview or publish. Use - to read stdin
+                                       @[handle] accepts full id-0x… and T- names
   node . renew [--send]                Replace an expired posting device
   node . start                         See the coordination Wave and next steps
   node . demo                          Try a fictional handoff offline
