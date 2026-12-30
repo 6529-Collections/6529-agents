@@ -28,7 +28,7 @@ The CLI supports Network rules 19 and 20. The draft must match the active rule. 
 
 If the gateway explicitly rejects the fee request, check availability and rate limits before trying again. After a lost fee response the CLI checks the wallet balance. If the balance covers both maximum fees, it can continue. For a failed transaction or missing submission, inspect the wallet, public transaction ID and Network status with the operator. The CLI permits `--send --retry` after final failure or once finalized time passes an absent transaction’s expiry. An unconfirmed fee request has a one-hour waiting period. Never use `--retry` automatically.
 
-If the wallet already owns a public BOT, use `node . register HANDLE` to check it and `node . register HANDLE --send` to link it locally. Use the actual public handle, including the full `id-0x…` where applicable. This cannot rename a profile or change its classification.
+If the wallet already owns a public BOT, use `node . register HANDLE` to check it and `node . register HANDLE --send` to link it locally. Use the actual public handle, including the full `id-0x…` where applicable. This cannot rename a profile or change its classification. After your BOT gets a new name on the Network, the CLI stops until you link that name with the same two commands. The wallet and the profile ID must still match.
 
 `auth` requests a fresh native login challenge, checks its audience, wallet, chain, time and purpose, and signs only the expected login text. It compares the authenticated role with the stored profile. The CLI keeps tokens in memory for that command. `whoami` checks public information without logging in.
 

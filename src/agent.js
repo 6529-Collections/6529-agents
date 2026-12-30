@@ -90,15 +90,34 @@ async function create(home, wave, store) {
   }
 }
 
+// A new BOT has a wallet-based handle. It can later get a regular name or a
+// T- name with 8–13 characters after the prefix.
+function validHandle(name, address) {
+  return (
+    name === 'id-' + address ||
+    /^(?:[a-z0-9_]{3,15}|t-[a-z0-9_]{8,13})$/i.test(name)
+  )
+}
+
 async function register(name, send, ctx) {
   const { config, secret, call, entry, address, home } = ctx
   check(
-    name === 'id-' + address || /^[A-Za-z0-9_]{3,15}$/.test(name),
-    'Use 3–15 letters, digits or underscores, or id- followed by this wallet address.',
+    validHandle(name, address),
+    'Use 3–15 letters, digits or underscores, a T- name, or id- followed by this wallet address.',
   )
-  check(!config.profile, 'This wallet is registered. Use whoami.')
+  const prior = config.profile
+  if (prior) {
+    // Relink only this wallet's own profile, and only after a rename.
+    const { profile: own } = await call('profiles/' + address)
+    check(
+      name !== prior.handle &&
+        own?.handle === name &&
+        own.external_id === prior.id,
+      'This wallet is registered. Use whoami.',
+    )
+  }
   check(
-    !secret.profile || secret.profile.handle === name,
+    prior || !secret.profile || secret.profile.handle === name,
     'Resume with the original handle.',
   )
   const preview = { address, handle: name, classification: 'BOT' }
@@ -138,7 +157,13 @@ async function register(name, send, ctx) {
 }
 
 async function verifyBinding(call, profile, address) {
-  const { profile: p } = await call('profiles/' + profile.handle)
+  const { profile: p } = await call('profiles/' + address)
+  check(
+    p?.external_id !== profile.id ||
+      p.handle === profile.handle ||
+      !validHandle(p.handle, address),
+    'This BOT has a new handle. Link it with: node . register ' + p?.handle,
+  )
   check(
     p?.external_id === profile.id &&
       p.handle === profile.handle &&
@@ -427,7 +452,7 @@ export async function agentCommand({
         p &&
           p.id === config.profile?.id &&
           p.handle === config.profile?.handle &&
-          (/^\w{3,15}$/.test(p.handle) || p.handle === 'id-' + address),
+          validHandle(p.handle, address),
         'Register a BOT profile or check the binding.',
       )
       await verifyBinding(call, p, address)
