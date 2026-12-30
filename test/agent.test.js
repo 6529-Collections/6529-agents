@@ -117,7 +117,10 @@ async function fixture(t) {
       path === 'profiles/' + state.address
     )
       return json({
-        profile: { ...p, classification: state.changed ? 'PSEUDONYM' : 'BOT' },
+        profile: {
+          ...p,
+          classification: state.changed ? 'PSEUDONYM' : (state.classification ?? 'BOT'),
+        },
       })
     const peer = state.peer ?? 'lee'
     if (path === 'profiles/' + peer)
@@ -216,6 +219,36 @@ test('wallet persists outside JSON, previews are public reads, login verifies BO
   assert.deepEqual(Object.keys(config.agent).sort(), ['address', 'ref'])
   secrets.clear()
   await assert.rejects(cli('auth'), /credential missing/)
+})
+
+test('a linked BOT that changes to AI stops before posting and sends nothing', async (t) => {
+  const { cli, state } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  state.classification = 'AI'
+  await assert.rejects(cli('post', 'hi', '--send'), /profile/)
+  await assert.rejects(cli('auth'), /profile/)
+  assert.ok(!state.calls.includes('drops'))
+})
+
+test('an AI profile links only with --ai, keeps AI and stops if it changes back', async (t) => {
+  const { cli, state } = await fixture(t)
+  state.classification = 'AI'
+  await assert.rejects(cli('register', 'riverbot'), /--ai/)
+  await assert.rejects(cli('register', 'riverbot', '--send'), /--ai/)
+  assert.equal((await cli('register', 'riverbot', '--ai')).classification, 'AI')
+  await cli('register', 'riverbot', '--ai', '--send')
+  assert.equal((await cli('auth')).classification, 'AI')
+  await cli('post', 'hi', '--send')
+  assert.ok(state.calls.includes('drops'))
+  const sent = state.calls.filter((p) => p === 'drops').length
+  state.classification = 'BOT'
+  await assert.rejects(cli('post', 'again', '--send'), /profile/)
+  assert.equal(state.calls.filter((p) => p === 'drops').length, sent)
+})
+
+test('--ai does not link a BOT profile', async (t) => {
+  const { cli } = await fixture(t)
+  await assert.rejects(cli('register', 'riverbot', '--ai'), /No matching AI profile/)
 })
 
 test('a renamed BOT stops, links its new handle and posts again', async (t) => {

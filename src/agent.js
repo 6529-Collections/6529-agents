@@ -99,20 +99,28 @@ function validHandle(name, address) {
   )
 }
 
-async function register(name, send, ctx) {
+// Agents link a BOT profile by default. An AI profile links only with an explicit
+// --ai, and the confirmed classification is kept in the binding and must match
+// on every later check, so a silent BOT/AI change stops signed writes.
+const bindingClass = (b) => b?.classification ?? 'BOT'
+
+async function register(name, send, ctx, ai = false) {
   const { config, secret, call, entry, address, home } = ctx
+  const expected = ai ? 'AI' : 'BOT'
   check(
     validHandle(name, address),
     'Use 3–15 letters, digits or underscores, a T- name, or id- followed by this wallet address.',
   )
   const prior = config.profile
   if (prior) {
-    // Relink only this wallet's own profile, and only after a rename.
+    // Relink only this wallet's own profile, and only after a rename or a
+    // classification change the operator confirms here.
     const { profile: own } = await call('profiles/' + address)
     check(
-      name !== prior.handle &&
-        own?.handle === name &&
-        own.external_id === prior.id,
+      own?.handle === name &&
+        own.external_id === prior.id &&
+        (name !== prior.handle ||
+          own.classification !== (prior.classification ?? 'BOT')),
       'This wallet is registered. Use whoami.',
     )
   }
@@ -120,19 +128,26 @@ async function register(name, send, ctx) {
     prior || !secret.profile || secret.profile.handle === name,
     'Resume with the original handle.',
   )
-  const preview = { address, handle: name, classification: 'BOT' }
+  const preview = { address, handle: name, classification: expected }
   const { profile } = await call('profiles/' + name)
   check(
+    !(profile?.handle === name && profile.classification === 'AI' && !ai),
+    'This profile is classified AI. To link it as an AI agent, repeat with --ai.',
+  )
+  check(
     profile?.handle === name &&
-      profile.classification === 'BOT' &&
+      profile.classification === expected &&
       profile.primary_wallet?.toLowerCase() === address,
-    'No matching BOT profile. For a new wallet use onboard.',
+    ai
+      ? 'No matching AI profile. Without --ai this links a BOT.'
+      : 'No matching BOT profile. For a new wallet use onboard.',
   )
   const binding = { id: id(profile.external_id), handle: name }
+  if (ai) binding.classification = 'AI'
   if (!send)
     return {
       ...preview,
-      status: 'Preview only. Link this existing BOT locally.',
+      status: 'Preview only. Link this existing ' + expected + ' locally.',
     }
   const session = await login(call, secret)
   check(
@@ -168,7 +183,7 @@ async function verifyBinding(call, profile, address) {
     p?.external_id === profile.id &&
       p.handle === profile.handle &&
       p.primary_wallet?.toLowerCase() === address &&
-      p.classification === 'BOT',
+      p.classification === bindingClass(profile),
     'Public BOT profile, handle or wallet did not match. Check the profile before continuing.',
   )
 }
@@ -442,9 +457,9 @@ export async function agentCommand({
           ctx,
           request,
           () => storeSecret(entry, secret),
-          (name) => register(name, true, ctx),
+          (name) => register(name, true, ctx, bindingClass(config.profile) === 'AI'),
         )
-      if (cmd === 'register') return register(params[0], v.send, ctx)
+      if (cmd === 'register') return register(params[0], v.send, ctx, v.ai === true)
       const p = secret.profile
       check(
         p &&
@@ -503,7 +518,7 @@ export async function agentCommand({
         return {
           address,
           profile: p,
-          classification: 'BOT',
+          classification: bindingClass(p),
           authenticated: true,
         }
       if (cmd === 'renew') {

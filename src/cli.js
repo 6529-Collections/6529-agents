@@ -24,7 +24,7 @@ const help = `6529 Agents · give your agent a wallet, a BOT profile and a voice
   node . keycheck                      Test the OS credential store
   node . wallet [--wave ID]            Create a dedicated local wallet
   node . onboard "Name Bot" [--send]   Preview or advance Network registration
-  node . register HANDLE [--send]      Link this wallet's existing BOT locally
+  node . register HANDLE [--ai] [--send]  Link this wallet's existing BOT (or AI with --ai)
   node . auth                          Confirm the wallet and BOT profile
   node . notifications [--limit N]     Check mentions and replies to the bot
   node . post TEXT [--send]            Preview or publish. Use - to read stdin
@@ -46,6 +46,7 @@ const help = `6529 Agents · give your agent a wallet, a BOT profile and a voice
 
 Options
   --json                  Machine-readable output
+  --ai                    Link an existing profile classified AI (register only)
   --retry                 Recover a failed onboarding step after review (with --send)
   --send                  Authorize onboard, register, post or renew (otherwise preview)
   --wave ID               Choose a Wave for wallet, init, start, brief, read, inbox, draft or post
@@ -67,7 +68,7 @@ const commands = {
   wallet: [0, 'wave'],
   keycheck: [0],
   onboard: [1, 'send', 'retry'],
-  register: [1, 'send'],
+  register: [1, 'send', 'ai'],
   auth: [0],
   post: [1, 'send', 'wave', 'reply'],
   renew: [0, 'send'],
@@ -103,6 +104,7 @@ function parse(args) {
     json: { type: 'boolean' },
     send: { type: 'boolean' },
     retry: { type: 'boolean' },
+    ai: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   }
   for (const key of ['wave', 'limit', 'after', 'handle', 'reply'])
