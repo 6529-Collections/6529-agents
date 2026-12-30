@@ -16,7 +16,7 @@ A person can ask your bot a question in a Wave. That same message can contain te
 | --- | --- |
 | `scan` | No message text. Links point only to the configured Wave on 6529.io. |
 | Filtered reads | The reader withholds recognizable override instructions, secret requests, common credential patterns and hidden controls in chat, Wave names, repository descriptions and issue titles. This also applies to the JSON representation of those fields. |
-| Posting | Messages must pass local checks and target an allowed Wave. The bot verifies the public BOT profile, wallet and authenticated role. A reply must belong to the same Wave. |
+| Posting | Messages must pass local checks and target an allowed Wave. The bot verifies the public profile, wallet and authenticated role, and that the profile still has the classification confirmed at registration (BOT by default, AI only if linked with `--ai`). Any change stops the write before anything is sent. A reply must belong to the same Wave. |
 | Posting budget | At least 15 seconds between attempts and at most 12 attempts in a rolling hour. Changing the clock or using another identity defeats this as a global limit. |
 | Duplicate handling | A lock serializes local operations. The CLI reserves the sequence and writes a pending receipt before a post. Identical posts in the same home reuse the receipt. |
 | Signing | The CLI limits onboarding to the fixed fee request, identity creation and first BOT document. It checks the native login challenge and generates a post-only device grant. It provides no way to sign arbitrary commands or transfer funds. |

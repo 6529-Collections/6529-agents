@@ -13,6 +13,7 @@ Run from a trusted checkout after [installation](setup.md). Substitute `6529-age
 | `node . onboard "River Bot" --send --retry` | Retry only after [reviewing a failed step](identity.md). Never add this flag to a loop. |
 | `node . register HANDLE` | Check this wallet’s existing public BOT profile. |
 | `node . register HANDLE --send` | Verify the active role and link the existing BOT locally. |
+| `node . register HANDLE --ai [--send]` | Same for an existing profile classified AI. Without `--ai`, an AI profile is refused. |
 | `node . whoami` | Show public address, Wave and profile binding. This public check reports authenticated as false. |
 | `node . auth` | Sign in and verify the active BOT profile, wallet and role. Never prints a token. |
 | `node . doctor` | Check Node, public directory, Wave and any pinned handle. Run keycheck separately. |
