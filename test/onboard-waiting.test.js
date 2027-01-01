@@ -93,7 +93,10 @@ for (const [name, [state, start]] of Object.entries(waiting))
   for (const send of [true, false])
     test(`repeat: ${name}${send ? '' : ', preview'}`, async () => {
       const r = await run({ ...state, send })
-      assert.equal(r.outcome, start + wait)
+      assert.equal(
+        r.outcome,
+        start + (send ? wait : wait.replace(' and --send', '')),
+      )
       assert.deepEqual(r.posts, [])
       assert.ok(r.unchanged)
     })

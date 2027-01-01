@@ -201,7 +201,9 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
         prior.txId
       : message
   const waitAgain =
-    ' Finalization can take several minutes. Repeat the onboarding command with the same name and --send in about a minute, without --retry.'
+    ' Finalization can take several minutes. Repeat the onboarding command with the same name' +
+    (send ? ' and --send' : '') +
+    ' in about a minute, without --retry.'
   const waiting = (status) => {
     check(
       !prior || Date.now() < prior.expiresAt + 3600000,
