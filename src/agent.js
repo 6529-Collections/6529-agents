@@ -188,6 +188,11 @@ async function verifyBinding(call, profile, address) {
   )
 }
 
+// The service registers a grant only within 24 hours of signing.
+function tooLateToRegister(device) {
+  return device.grant === null && device.issued * 1000 < Date.now() - 86400000
+}
+
 async function grantDevice(ctx, session) {
   const { secret, entry, call, address } = ctx
   if (!secret.device) {
@@ -199,6 +204,10 @@ async function grantDevice(ctx, session) {
   check(
     terms.expiresAt * 1000 > Date.now(),
     'Posting grant expired. Use renew --send to authorize a new device.',
+  )
+  check(
+    !tooLateToRegister(device),
+    'This posting device was never confirmed and its grant is now too old to register. Use renew --send to authorize a new device.',
   )
   if (device.grant === null) {
     const wallet_signature = await session.wallet.signTypedData(
@@ -481,7 +490,7 @@ export async function agentCommand({
       if (cmd === 'renew' && !v.send)
         return {
           status:
-            'Renewal preview. Only expired posting devices can be replaced.',
+            'Renewal preview. Only posting devices that expired, or stayed unconfirmed for more than 24 hours, can be replaced.',
         }
       const session = await login(call, secret)
       check(
@@ -524,9 +533,10 @@ export async function agentCommand({
       if (cmd === 'renew') {
         check(
           secret.device &&
-            buildGrant(address, secret.device).terms.expiresAt * 1000 <=
-              Date.now(),
-          'Only expired devices can be renewed.',
+            (tooLateToRegister(secret.device) ||
+              buildGrant(address, secret.device).terms.expiresAt * 1000 <=
+                Date.now()),
+          'Only devices that expired, or stayed unconfirmed for more than 24 hours, can be renewed. If a newer device is unconfirmed, repeat the post with --send.',
         )
         secret.device = null
         reserve(secret, Date.now())

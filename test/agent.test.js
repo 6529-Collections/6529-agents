@@ -134,6 +134,12 @@ async function fixture(t) {
         JSON.parse(Array.from(secrets.values())[0]).device,
       )
       assert.deepEqual(body.grant, grant)
+      if (state.down) throw new Error('private response')
+      // The service registers a grant only within 24 hours of signing.
+      if (grant.issued_at < Math.floor(Date.now() / 1000) - 86400) {
+        state.refused = (state.refused ?? 0) + 1
+        return json({ error: 'issued_too_long_ago' }, { status: 400 })
+      }
       assert.equal(
         verifyTypedData(
           grantDomain,
@@ -337,6 +343,73 @@ test('binding requires the matching authenticated role and cannot rename a profi
     state.actor,
   )
   assert.equal(state.calls.filter((p) => p === 'profiles').length, 0)
+})
+
+// A first send whose device registration failed, seen again after some time.
+async function unconfirmed(t, seconds) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const f = await fixture(t)
+  f.wait = (seconds) => t.mock.timers.tick(seconds * 1000)
+  f.device = () => JSON.parse(Array.from(f.secrets.values())[0]).device
+  await f.cli('register', 'riverbot', '--send')
+  f.state.down = true
+  await assert.rejects(f.cli('post', 'hi', '--send'))
+  f.state.down = false
+  f.key = f.device().key
+  assert.equal(f.device().grant, null)
+  f.wait(seconds)
+  return f
+}
+
+test('a device that was never confirmed can be renewed after 24 hours', async (t) => {
+  const { cli, state, device, key, wait } = await unconfirmed(t, 86400 + 60)
+  await assert.rejects(cli('post', 'hi', '--send'), /renew --send/)
+  assert.equal(state.refused, undefined)
+  assert.equal(device().key, key)
+  assert.match((await cli('renew')).status, /preview/)
+  assert.equal(device().key, key)
+  assert.equal((await cli('renew', '--send')).scope, 'post')
+  const renewed = device()
+  assert.notEqual(renewed.key, key)
+  assert.ok(renewed.grant)
+  wait(60)
+  assert.equal((await cli('post', 'hi', '--send')).verified, true)
+  assert.equal(device().key, renewed.key)
+})
+
+test('a renewal that fails can be finished by a post, or renewed again after 24 hours', async (t) => {
+  for (const later of [60, 86400 + 60]) {
+    await t.test(later + ' seconds later', async (t) => {
+      const { cli, state, device, wait } = await unconfirmed(t, 86400 + 60)
+      state.down = true
+      await assert.rejects(cli('renew', '--send'))
+      state.down = false
+      const { key } = device()
+      wait(later)
+      if (later > 86400) {
+        await cli('renew', '--send')
+        assert.notEqual(device().key, key)
+        wait(60)
+      } else {
+        await assert.rejects(cli('renew', '--send'), /repeat the post/)
+        assert.equal(device().key, key)
+      }
+      assert.equal((await cli('post', 'hi', '--send')).verified, true)
+    })
+  }
+})
+
+test('a device that was never confirmed is retried within 24 hours, not replaced', async (t) => {
+  const { cli, device, key, wait } = await unconfirmed(t, 86400 - 60)
+  await assert.rejects(cli('renew', '--send'), /expired/)
+  assert.equal(device().key, key)
+  assert.equal((await cli('post', 'hi', '--send')).verified, true)
+  assert.ok(device().grant)
+  // Once confirmed, the same device keeps working and is not replaceable.
+  wait(2 * 86400)
+  await assert.rejects(cli('renew', '--send'), /expired/)
+  assert.equal((await cli('post', 'again', '--send')).verified, true)
+  assert.equal(device().key, key)
 })
 
 test('wrong actor, classification, destination, revoked grant or lock stops a post', async (t) => {
