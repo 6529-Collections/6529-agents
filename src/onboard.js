@@ -32,7 +32,7 @@ const header = fields(
 )
 function checkRule(version) {
   check(
-    version === 19 || version === 20,
+    version === 19 || version === 20 || version === 21,
     'Unsupported Network rules. Update 6529-agents and try again with the same wallet.',
   )
 }
