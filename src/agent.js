@@ -188,6 +188,62 @@ async function verifyBinding(call, profile, address) {
   )
 }
 
+// The service registers a grant only within 24 hours of signing. It compares
+// whole seconds.
+function tooLateToRegister(device) {
+  return (
+    device.grant === null &&
+    device.issued < Math.floor(Date.now() / 1000) - 86400
+  )
+}
+
+function matchesGrant(result, { terms, grantId }) {
+  return (
+    result.id === grantId &&
+    result.device_key === terms.deviceKey &&
+    result.wallet === terms.wallet &&
+    result.key_type === 'ed25519' &&
+    result.revoked_at === null &&
+    result.expires_at === terms.expiresAt * 1000 &&
+    JSON.stringify(result.scopes) === '["post"]'
+  )
+}
+
+// A missing local confirmation does not show that the service never stored the
+// device. The reply may have been lost, and the operator may have revoked the
+// device since. Returns whether the service has it. Stops if that is unclear.
+async function serviceHasDevice({ secret, call, address }, session) {
+  const expected = buildGrant(address, secret.device)
+  const unclear =
+    'Could not establish the status of the unconfirmed posting device. Nothing replaced. Try again later or ask the operator to review it.'
+  let grants
+  try {
+    grants = await call('device-grants', { token: session.token })
+  } catch {
+    throw new AgentError(unclear)
+  }
+  check(
+    Array.isArray(grants) &&
+      grants.every(
+        (g) => typeof g?.id === 'string' && typeof g.device_key === 'string',
+      ),
+    unclear,
+  )
+  const found = grants.filter(
+    (g) =>
+      g.id === expected.grantId || g.device_key === expected.terms.deviceKey,
+  )
+  check(
+    !found.some((g) => Number.isFinite(g.revoked_at)),
+    'The unconfirmed posting device was revoked. Nothing replaced. Ask the operator to review it.',
+  )
+  // The service lists the newest 100 devices. Absence from a full list proves
+  // nothing.
+  if (!found.length) check(grants.length < 100, unclear)
+  else check(found.length === 1 && matchesGrant(found[0], expected), unclear)
+  return found.length === 1
+}
+
 async function grantDevice(ctx, session) {
   const { secret, entry, call, address } = ctx
   if (!secret.device) {
@@ -195,10 +251,15 @@ async function grantDevice(ctx, session) {
     storeSecret(entry, secret)
   }
   const device = secret.device
-  const { terms, grant, grantId } = buildGrant(address, device)
+  const expected = buildGrant(address, device)
+  const { terms, grant, grantId } = expected
   check(
     terms.expiresAt * 1000 > Date.now(),
     'Posting grant expired. Use renew --send to authorize a new device.',
+  )
+  check(
+    !tooLateToRegister(device),
+    'This posting device was never confirmed and its grant is now too old to register. Use renew --send to check its status and authorize a new device if needed.',
   )
   if (device.grant === null) {
     const wallet_signature = await session.wallet.signTypedData(
@@ -211,13 +272,7 @@ async function grantDevice(ctx, session) {
       body: { grant, wallet_signature, device_label: '6529 Agents' },
     })
     check(
-      result.id === grantId &&
-        result.device_key === terms.deviceKey &&
-        result.wallet === address &&
-        result.key_type === 'ed25519' &&
-        result.revoked_at === null &&
-        result.expires_at === terms.expiresAt * 1000 &&
-        JSON.stringify(result.scopes) === '["post"]',
+      matchesGrant(result, expected),
       'Unexpected device grant. No message sent.',
     )
     device.grant = grantId
@@ -481,7 +536,7 @@ export async function agentCommand({
       if (cmd === 'renew' && !v.send)
         return {
           status:
-            'Renewal preview. Only expired posting devices can be replaced.',
+            'Renewal preview. Only posting devices that expired, or stayed unconfirmed for more than 24 hours, can be replaced.',
         }
       const session = await login(call, secret)
       check(
@@ -522,12 +577,28 @@ export async function agentCommand({
           authenticated: true,
         }
       if (cmd === 'renew') {
+        const { device } = secret
+        const expiresAt =
+          device && buildGrant(address, device).terms.expiresAt * 1000
+        const expired = expiresAt <= Date.now()
         check(
-          secret.device &&
-            buildGrant(address, secret.device).terms.expiresAt * 1000 <=
-              Date.now(),
-          'Only expired devices can be renewed.',
+          device && (tooLateToRegister(device) || expired),
+          'Only devices that expired, or stayed unconfirmed for more than 24 hours, can be renewed. If a newer device is unconfirmed, repeat the post with --send.',
         )
+        if (
+          device.grant === null &&
+          (await serviceHasDevice(ctx, session)) &&
+          !expired
+        ) {
+          // Only the reply was lost. Keep the device that the service has.
+          device.grant = buildGrant(address, device).grantId
+          storeSecret(entry, secret)
+          return {
+            expiresAt: new Date(expiresAt).toISOString(),
+            scope: 'post',
+            status: 'The service already has this device. Nothing replaced.',
+          }
+        }
         secret.device = null
         reserve(secret, Date.now())
         const terms = await grantDevice(ctx, session)

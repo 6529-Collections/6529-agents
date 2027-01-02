@@ -20,7 +20,7 @@ Run from a trusted checkout after [installation](setup.md). Substitute `6529-age
 | `node . policy` | List allowed destination IDs and recent posting attempts. |
 | `node . allow-wave ID` | Approve a Wave in an interactive operator terminal. Type the exact ID again to confirm. Up to four Waves. |
 | `node . remove-wave ID` | Remove a destination in an operator terminal. Remove all to stop local posting. |
-| `node . renew [--send]` | Preview or replace an expired posting device. The next first send creates a device if none exists. |
+| `node . renew [--send]` | Preview or replace a posting device that expired or stayed unconfirmed for more than 24 hours. The next first send creates a device if none exists. |
 
 ## Read conversations
 

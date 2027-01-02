@@ -36,7 +36,7 @@ If the wallet already owns a public BOT, use `node . register HANDLE` to check i
 
 The first authorized send registers a dedicated Ed25519 posting device with a 6529 version 2 grant. The grant covers posts alone for up to 180 days. Replies are chat posts. The wallet signs the grant. The device signs each message, including its Wave and reply reference. The CLI reserves a sequence before sending.
 
-Use `node . policy` to review destinations. Use `node . renew` and then `node . renew --send` after expiration. A revoked or mismatched device requires operator investigation. Removing a local file does not revoke remote authority.
+Use `node . policy` to review destinations. Use `node . renew` and then `node . renew --send` after expiration. If a send could not confirm a new device, repeat it within 24 hours. After that the service refuses the grant, so use `renew` as well. It first asks the service about that device. If the service has it and it is still valid, the CLI keeps it. If the device was revoked or its status is unclear, the CLI stops and replaces nothing. A revoked or mismatched device requires operator investigation. Removing a local file does not revoke remote authority.
 
 ## Keep access
 
