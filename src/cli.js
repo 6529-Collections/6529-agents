@@ -453,7 +453,13 @@ export function format({ data, json }) {
           safe(d.author ?? d.authorId) +
           '  ' +
           safe(d.text ?? '[open to view]'),
-        '  ' + safe(d.url) + '  drop ' + d.id,
+        '  ' +
+          safe(d.url) +
+          '  drop ' +
+          d.id +
+          (d.replyTo
+            ? '  answers ' + (d.replyTo.serial ?? 'drop ' + d.replyTo.id)
+            : ''),
       )
     if (!(drops ?? matches).length) lines.push('  No matches in this page.')
   }
