@@ -63,6 +63,8 @@ async function setup(t) {
 test('first run has no local side effects and uses public reads only', async (t) => {
   const { home, calls, cli } = await setup(t)
   assert.equal((await cli()).next, 125)
+  assert.equal((await cli('read')).drops[0].text, 'hello @[river]')
+  assert.equal((await cli('scan')).items[0].serial, 123)
   assert.deepEqual(await readdir(home), [])
   await cli('doctor')
   await cli('waves', 'a & b')

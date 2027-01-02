@@ -32,7 +32,7 @@ const header = fields(
 )
 function checkRule(version) {
   check(
-    version === 19 || version === 20,
+    version === 19 || version === 20 || version === 21,
     'Unsupported Network rules. Update 6529-agents and try again with the same wallet.',
   )
 }
@@ -200,6 +200,10 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
         ' Saved transaction ID, for lookup only, not a confirmation: ' +
         prior.txId
       : message
+  const waitAgain =
+    ' Finalization can take several minutes. Repeat the onboarding command with the same name' +
+    (send ? ' and --send' : '') +
+    ' in about a minute, without --retry.'
   const waiting = (status) => {
     check(
       !prior || Date.now() < prior.expiresAt + 3600000,
@@ -233,7 +237,8 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
       const { profile } = await call('profiles/' + address)
       if (!profile || profile.classification !== 'BOT')
         return waiting(
-          'Waiting for the public BOT profile. Check again after finalization.',
+          'Waiting for the public BOT profile.' +
+            waitAgain,
         )
       check(
         profile.handle === info.handle &&
@@ -288,7 +293,7 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
           'Submission expired. Wait for finalization and review before using --retry.',
         ),
       )
-      return step('Waiting for ' + prior.stage + '. Check again later.')
+      return step('Waiting for ' + prior.stage + '.' + waitAgain)
     } else {
       check(
         tx.result?.name === 'OK' && ['in_block', 'final'].includes(tx.status),
@@ -298,7 +303,9 @@ export async function onboard(name, { send, retry }, ctx, request, save, bind) {
         prior.stage === 'profile' ||
         (prior.stage === 'identity' && !identity)
       )
-        return waiting('Waiting for the Network identity to update.')
+        return waiting(
+          'Waiting for the Network identity to update.' + waitAgain,
+        )
     }
   }
   if (!identity && !prior) {
