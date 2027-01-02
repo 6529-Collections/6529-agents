@@ -45,7 +45,7 @@ Use `node . policy` to review destinations. Use `node . renew` and then `node . 
 | OS credential store, service `6529-agents` | Wallet private key, device key, grant, sequence, allowed Waves, onboarding progress, profile binding and recent attempts |
 | Agent home, `config.json` | Public wallet address, credential reference, Wave and public profile binding |
 | Agent home, draft files | Plaintext draft content |
-| Agent home, `outbox-*.json` | Pending state or accepted drop ID for a particular message |
+| Agent home, `outbox-*.json` | Pending or refused state, or accepted drop ID, for a particular message |
 
 Preserve both the OS credential and the home. Verify that your operating system’s protected backup and restore process supports this credential before relying on it. The CLI has no key export, wallet import or cloud recovery. Copying the configuration alone cannot restore access. If you lose the credential and every recoverable copy, the CLI cannot restore your wallet. Never send a key or recovery phrase to a helper.
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID, createPublicKey, verify } from 'node:crypto'
@@ -69,6 +69,8 @@ async function fixture(t) {
     msg: randomUUID(),
     reply: randomUUID(),
     stored: [],
+    attempts: [],
+    saved: new Map(),
   }
   const request = async (url, opts) => {
     if (url.origin === 'https://gateway.6529.io')
@@ -140,6 +142,7 @@ async function fixture(t) {
         JSON.parse(Array.from(secrets.values())[0]).device,
       )
       assert.deepEqual(body.grant, grant)
+      if (state.registering) await state.registering()
       if (state.down) throw new Error('private response')
       // The service registers a grant only within 24 hours of signing.
       if (grant.issued_at < Math.floor(Date.now() / 1000) - 86400) {
@@ -198,9 +201,33 @@ async function fixture(t) {
       assert.ok(
         verify(null, getBytes(digest), publicKey, getBytes(sig.signature)),
       )
-      state.sent = body
+      state.attempts.push(body)
+      if (state.refuse) await state.refuse()
+      // The service creates one post per client_drop_id and author. The same
+      // content again gets the first post back, other content a 409. Proofs
+      // such as the signature may differ. Without an ID every post is new.
+      const { client_drop_id, signer_address, signature, is_safe_signature, ...rest } =
+        payload
+      const content = JSON.stringify(sorted(rest))
+      const save = () => {
+        const key = client_drop_id ?? randomUUID()
+        const earlier = state.saved.get(key)
+        if (earlier && earlier.content !== content)
+          return json({}, { status: 409 })
+        const saved = earlier ?? {
+          id: state.saved.size ? randomUUID() : state.msg,
+          content,
+        }
+        state.saved.set(key, saved)
+        state.sent = body
+        return json({ id: saved.id })
+      }
+      if (state.savedFirst) save()
+      if (state.status)
+        return json({ error: 'private reason' }, { status: state.status })
+      const answer = save()
       if (state.lost) throw new Error('private response')
-      return json({ id: state.msg })
+      return answer
     }
     if (path.startsWith('drops/'))
       return json({
@@ -331,12 +358,184 @@ for (const peer of ['lee', 'id-0x' + 'ab'.repeat(20), 'T-riverboat']) {
 }
 
 test('uncertain delivery never silently repeats the public write', async (t) => {
-  const { cli, state } = await fixture(t)
+  const { cli, state, home } = await fixture(t)
   await cli('register', 'riverbot', '--send')
   state.lost = true
   await assert.rejects(cli('post', 'hello', '--send'), /Delivery uncertain/)
+  const [file] = (await readdir(home)).filter((f) => f.startsWith('outbox'))
+  const receipt = JSON.parse(await readFile(join(home, file), 'utf8'))
+  assert.equal(receipt.status, 'pending')
+  assert.equal(receipt.clientDropId, state.attempts[0].client_drop_id)
   await assert.rejects(cli('post', 'hello', '--send'), /unresolved/)
   assert.equal(state.calls.filter((p) => p === 'drops').length, 1)
+})
+
+for (const status of [400, 403, 422, 429]) {
+  test(`a post refused with HTTP ${status} can be sent again`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const { cli, state, home } = await fixture(t)
+    await cli('register', 'riverbot', '--send')
+    state.status = status
+    await assert.rejects(cli('post', 'hello', '--send'), (error) => {
+      assert.match(error.message, new RegExp('HTTP ' + status))
+      assert.match(error.message, /refused this message/)
+      assert.doesNotMatch(error.message, /private/)
+      return true
+    })
+    const [file] = (await readdir(home)).filter((f) => f.startsWith('outbox'))
+    const receipt = JSON.parse(await readFile(join(home, file), 'utf8'))
+    assert.equal(receipt.status, 'refused')
+    await assert.rejects(cli('post', 'hello', '--send'), /15 seconds/)
+    // A second refusal keeps the same message ID as well.
+    t.mock.timers.tick(15000)
+    await assert.rejects(cli('post', 'hello', '--send'), /refused this message/)
+    state.status = undefined
+    t.mock.timers.tick(15000)
+    assert.equal((await cli('post', 'hello', '--send')).verified, true)
+    const ids = state.attempts.map((a) => a.client_drop_id)
+    assert.deepEqual(ids, Array(3).fill(receipt.clientDropId))
+    assert.equal(new Set(state.attempts.map((a) => a.device_signature.seq)).size, 3)
+    assert.equal(state.saved.size, 1)
+    // The accepted receipt is final. Another text gets its own ID.
+    await cli('post', 'hello', '--send')
+    assert.equal(state.attempts.length, 3)
+    t.mock.timers.tick(15000)
+    await cli('post', 'hello again', '--send')
+    assert.notEqual(state.attempts[3].client_drop_id, receipt.clientDropId)
+  })
+
+  test(`a post that was saved despite HTTP ${status} is not posted twice`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const { cli, state } = await fixture(t)
+    await cli('register', 'riverbot', '--send')
+    state.savedFirst = true
+    state.status = status
+    await assert.rejects(cli('post', 'hello', '--send'), /refused this message/)
+    state.savedFirst = false
+    state.status = undefined
+    t.mock.timers.tick(15000)
+    const result = await cli('post', 'hello', '--send')
+    assert.equal(result.dropId, state.msg)
+    assert.equal(result.verified, true)
+    assert.equal(state.saved.size, 1)
+  })
+}
+
+test('a refused post whose receipt cannot be updated stays blocked', async (t) => {
+  const { cli, state, home } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  state.refuse = async () => {
+    const [file] = (await readdir(home)).filter((f) => f.startsWith('outbox'))
+    await rm(join(home, file))
+    await mkdir(join(home, file))
+  }
+  state.status = 403
+  await assert.rejects(
+    cli('post', 'hello', '--send'),
+    /HTTP 403.*could not be updated and still blocks/,
+  )
+  state.status = undefined
+  await assert.rejects(cli('post', 'hello', '--send'))
+  assert.equal(state.attempts.length, 1)
+})
+
+for (const status of [401, 408, 409, 500, 502, 503, 504]) {
+  test(`a post answered with HTTP ${status} stays uncertain`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const { cli, state } = await fixture(t)
+    await cli('register', 'riverbot', '--send')
+    state.status = status
+    await assert.rejects(cli('post', 'hello', '--send'), /Delivery uncertain/)
+    state.status = undefined
+    t.mock.timers.tick(60000)
+    await assert.rejects(cli('post', 'hello', '--send'), /unresolved/)
+    assert.equal(state.calls.filter((p) => p === 'drops').length, 1)
+  })
+}
+
+test('a damaged receipt blocks the text, an older refusal does not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { cli, state, home } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  state.status = 403
+  await assert.rejects(cli('post', 'hello', '--send'), /refused this message/)
+  state.status = undefined
+  const [name] = (await readdir(home)).filter((f) => f.startsWith('outbox'))
+  const file = join(home, name)
+  const good = await readFile(file, 'utf8')
+  for (const damaged of [
+    'null',
+    'false',
+    '0',
+    '""',
+    '{}',
+    '{"status":"pending","issued":1}',
+    '{"status":"refused"}',
+    '{"status":"refused","clientDropId":7}',
+    '{"status":"refused","clientDropId":"' + 'ab'.repeat(32) + '"}',
+  ]) {
+    await writeFile(file, damaged)
+    t.mock.timers.tick(15000)
+    await assert.rejects(
+      cli('post', 'hello', '--send'),
+      /unresolved.*No repeat sent/,
+      damaged,
+    )
+  }
+  assert.equal(state.attempts.length, 1)
+  await writeFile(file, good)
+  assert.equal((await cli('post', 'hello', '--send')).verified, true)
+})
+
+test('a receipt that appears while a first send prepares is never overwritten', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { cli, state, home } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  // Someone removes the lock of a running send and starts the same one again.
+  state.registering = async () => {
+    state.registering = undefined
+    await rm(join(home, 'agent.lock'))
+    t.mock.timers.tick(15000)
+    assert.equal((await cli('post', 'hello', '--send')).verified, true)
+  }
+  await assert.rejects(cli('post', 'hello', '--send'))
+  assert.equal(state.attempts.length, 1)
+  assert.equal(state.saved.size, 1)
+})
+
+test('a saved post that no longer matches the retry stays uncertain', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { cli, state } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  const send = () => cli('post', 'hi @[lee]', '--send')
+  state.savedFirst = true
+  state.status = 429
+  await assert.rejects(send(), /refused this message/)
+  state.savedFirst = false
+  state.status = undefined
+  state.other = randomUUID()
+  t.mock.timers.tick(15000)
+  await assert.rejects(send(), /Delivery uncertain/)
+  t.mock.timers.tick(15000)
+  await assert.rejects(send(), /unresolved/)
+  assert.equal(state.saved.size, 1)
+  assert.equal(state.attempts.length, 2)
+})
+
+test('a refusal followed by a lost answer blocks the text again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { cli, state } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  state.status = 403
+  await assert.rejects(cli('post', 'hello', '--send'), /refused this message/)
+  state.status = undefined
+  state.lost = true
+  t.mock.timers.tick(15000)
+  await assert.rejects(cli('post', 'hello', '--send'), /Delivery uncertain/)
+  state.lost = false
+  t.mock.timers.tick(15000)
+  await assert.rejects(cli('post', 'hello', '--send'), /unresolved/)
+  assert.equal(state.attempts.length, 2)
 })
 
 test('binding requires the matching authenticated role and cannot rename a profile', async (t) => {

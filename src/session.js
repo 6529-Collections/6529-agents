@@ -1,6 +1,6 @@
 import { Wallet } from 'ethers'
 
-import { check } from './errors.js'
+import { AgentError, check } from './errors.js'
 export function service(request) {
   return async (path, { body, token, query } = {}) => {
     const url = new URL('https://api.6529.io/api/' + path)
@@ -16,12 +16,15 @@ export function service(request) {
       signal: AbortSignal.timeout(20000),
       body: body ? JSON.stringify(body) : undefined,
     })
-    check(
-      response.ok,
-      '6529 API returned HTTP ' +
-        response.status +
-        '. Check the account and permissions before trying again.',
-    )
+    if (!response.ok)
+      throw Object.assign(
+        new AgentError(
+          '6529 API returned HTTP ' +
+            response.status +
+            '. Check the account and permissions before trying again.',
+        ),
+        { status: response.status },
+      )
     return response.json()
   }
 }

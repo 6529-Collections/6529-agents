@@ -363,7 +363,15 @@ async function publish(ctx, api, session, body) {
   } catch (e) {
     if (e.code !== 'ENOENT') throw e
   }
-  if (!receipt) {
+  // After a refusal the text can be sent again. Every attempt carries the same
+  // client_drop_id. Should an earlier copy have been saved after all, the
+  // service answers with that post and creates no second one.
+  const refused =
+    receipt?.status === 'refused' &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(receipt.clientDropId)
+  if (receipt === undefined || refused) {
+    const clientDropId = refused ? receipt.clientDropId : randomUUID()
+    receipt = undefined
     reserve(secret, Date.now())
     const terms = await grantDevice(ctx, session)
     const device = secret.device
@@ -375,16 +383,45 @@ async function publish(ctx, api, session, body) {
     device.sequence = Math.max(now, device.sequence + 1)
     // Persist before network I/O. Never reuse a sequence or blind-retry a post.
     storeSecret(entry, secret)
-    const signed = signChat(body, device, terms, now)
-    await writeFile(file, JSON.stringify({ status: 'pending', issued: now }), {
-      flag: 'wx',
-      mode: 0o600,
-    })
+    const signed = signChat(
+      { ...body, client_drop_id: clientDropId },
+      device,
+      terms,
+      now,
+    )
+    const pending = { status: 'pending', issued: now, clientDropId }
+    // A first attempt never overwrites a receipt that appeared meanwhile.
+    if (refused) await writeState(file, pending)
+    else
+      await writeFile(file, JSON.stringify(pending), {
+        flag: 'wx',
+        mode: 0o600,
+      })
     try {
       const result = await call('drops', { token: session.token, body: signed })
       receipt = { status: 'accepted', dropId: id(result.id ?? result.drop?.id) }
       await writeState(file, receipt)
-    } catch {
+    } catch (error) {
+      // The service checks a post before it saves it.
+      if (!receipt && [400, 403, 422, 429].includes(error.status)) {
+        const noted = await writeState(file, {
+          status: 'refused',
+          clientDropId,
+        }).then(
+          () => true,
+          () => false,
+        )
+        throw new AgentError(
+          '6529 refused this message with HTTP ' +
+            error.status +
+            '. Check the message, Wave permissions, slow mode, rate limits and the computer clock. ' +
+            (noted
+              ? 'Then the same command can send it again without creating a second copy.'
+              : 'Its receipt outbox-' +
+                key +
+                '.json could not be updated and still blocks this text.'),
+        )
+      }
       throw new AgentError(
         'Delivery uncertain. Check the Wave and outbox-' +
           key +
@@ -393,7 +430,7 @@ async function publish(ctx, api, session, body) {
     }
   }
   check(
-    receipt.dropId,
+    receipt?.dropId,
     'Previous send is unresolved. Check the Wave and outbox-' +
       key +
       '.json. No repeat sent.',
