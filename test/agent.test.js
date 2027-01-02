@@ -476,7 +476,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   const address = state.address
   state.name = 'id-' + address
   const writes = []
-  let ruleVersion = 19
+  let ruleVersion = 20
   let draftRule
   let noBalance = true
   let rejected = true,
@@ -681,9 +681,9 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   }
   await assert.rejects(cli('onboard', 'River', '--send'), /display name/)
   await cli('onboard', 'River Bot')
-  ruleVersion = 21
+  ruleVersion = 22
   await assert.rejects(advance(), /Update 6529-agents/)
-  ruleVersion = 19
+  ruleVersion = 20
   assert.deepEqual(writes, [])
   await assert.rejects(advance(), /Fee request rejected/)
   rejected = false
@@ -704,7 +704,7 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   await assert.rejects(advance(), unconfirmed)
   failed = false
   pending = false
-  draftRule = 20
+  draftRule = 21
   await assert.rejects(advance(), /Unexpected/)
   assert.deepEqual(writes, ['drip', 'drip', 'draft'])
   draftRule = undefined
@@ -733,11 +733,16 @@ test('Network onboarding resumes without duplicate writes and verifies a wallet-
   lost = false
   finalized = 0
   loseResponse = false
-  ruleVersion = 20
+  // The rules may change between the two Network changes.
+  ruleVersion = 21
   // A second wallet could act for the identity too, so nothing is published.
   identity.wallets = [address, '0x' + 'b2'.repeat(20)]
   await assert.rejects(advance(), /Existing identity differs/)
   identity.wallets = [address]
+  // Rule 21 lets a new identity claim a T- name before it has a profile.
+  identity.handle = 't-riverboat'
+  await assert.rejects(advance(), /Existing identity differs/)
+  delete identity.handle
   await advance()
   state.changed = true
   assert.match((await advance()).status, /Waiting/)

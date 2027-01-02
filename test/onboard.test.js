@@ -53,7 +53,8 @@ function reseal(d) {
   return d
 }
 
-const rule = 20
+const rules = [19, 20, 21]
+const rule = 21
 function draft(type) {
   const [opName, , body, who] = kinds[type]
   return reseal({
@@ -91,7 +92,7 @@ function draft(type) {
 
 const set = (key, value) => (d) => (d.typedData.message.header[key] = value)
 const changes = {
-  'another rule version': set('ruleVersion', 19),
+  'another rule version': set('ruleVersion', 20),
   'another identity': set('principal', '0x' + 'e5'.repeat(32)),
   'another key type': set('keyType', 2),
   'another signing wallet': set('keyId', zeroPadValue(other, 32)),
@@ -130,11 +131,39 @@ for (const [type, [, , , who, doc]] of Object.entries(kinds)) {
       type === 'IdentityCreate' ? '0x' + '01'.repeat(16) : 1
     refused('another body', reseal(body))
     refused('an ID of other content', { ...draft(type), txId: principal })
-    const next = draft(type)
-    set('ruleVersion', 21)(next)
-    assert.throws(
-      () => checkedDraft(reseal(next), address, who, doc, 21),
-      /Unsupported Network rules/,
-    )
+  })
+
+  test(type + ' needs a supported rule that matches the draft', () => {
+    const at = (version) => {
+      const d = draft(type)
+      set('ruleVersion', version)(d)
+      return reseal(d)
+    }
+    for (const active of rules) {
+      checkedDraft(at(active), address, who, doc, active)
+      for (const version of rules.filter((v) => v !== active))
+        assert.throws(
+          () => checkedDraft(at(version), address, who, doc, active),
+          /Unexpected/,
+          `a Rule ${version} draft under Rule ${active}`,
+        )
+    }
+    for (const version of [18, 22, '21', null, undefined])
+      assert.throws(
+        () => checkedDraft(at(21), address, who, doc, version),
+        /Unsupported Network rules/,
+        `Rule ${version}`,
+      )
   })
 }
+
+// Rule 21 opens T- names at any level. Onboarding must never claim one.
+test('IdentityCreate refuses a draft that adds a T- name', () => {
+  const [, , , who, doc] = kinds.IdentityCreate
+  const d = draft('IdentityCreate')
+  d.typedData.message.body.handle = 't-riverboat'
+  assert.throws(
+    () => checkedDraft(reseal(d), address, who, doc, rule),
+    /Unexpected/,
+  )
+})
