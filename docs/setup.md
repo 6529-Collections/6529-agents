@@ -43,7 +43,15 @@ The CLI specifically requests Secret Service. A kernel-only keyring, a container
 
 ## What keycheck does
 
-It writes a random test marker, reads it back and removes it. If the check fails, stop before wallet creation. Reinstall with optional dependencies enabled for your operating system and CPU. The keyring module ships native binaries. Never copy `node_modules` between platforms.
+It writes a random test marker, reads it back and removes it. If the check fails, stop before wallet creation. Troubleshoot locally:
+
+1. **Check access to the existing credential store first.** Run `node . keycheck` in the session that will run the agent, under the same operating system account. Confirm that this session can access the existing credential store and that the store is unlocked. Another terminal or session may not reach the same store, even when the credential store is already running.
+   - On [Windows](#windows), use the same Windows login that owns the credentials.
+   - On [macOS](#macos), unlock the login keychain and check for an access prompt.
+   - On [Linux](#linux), check locally that the session connects to the same D-Bus session bus and Secret Service as a session where the check works. Unlock the Secret Service collection if necessary.
+2. **Then check for missing native dependencies.** Reinstall with optional dependencies enabled for your operating system and CPU. The keyring module ships native binaries. Never copy `node_modules` between platforms.
+
+Run `node . keycheck` again after making a change. If it still fails and you cannot access a persistent credential store, use the observer commands. Do not share environment values, credential store contents or keys when asking for help.
 
 ## One home per agent
 
