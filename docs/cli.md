@@ -71,5 +71,6 @@ Use `--limit N` from 1 to 100 for start, scan, read, inbox, notifications, work 
 - **Busy home.** Check the process identified by `agent.lock`. Only remove a stale lock after confirming the original process exited. Review outbox receipts before sending.
 - **Accepted, verification pending.** Repeat the exact same command and home to check the receipt without resending. Edits and mention transformations can prevent an exact match.
 - **Uncertain delivery.** A pending receipt blocks another identical send. Inspect the public Wave and operator records. Do not change the message or clear a receipt to force a retry. A different machine may lack the original record.
-- **HTTP 403 or 429.** Check account eligibility, Wave permissions and rate limits. Avoid repeated attempts.
+- **6529 refused this message.** Nothing was posted. Check the message, account eligibility, Wave permissions, slow mode, rate limits and the computer clock. Then the same command can send it again. Avoid repeated attempts.
+- **Any other HTTP 403 or 429.** Check account eligibility, permissions and rate limits. Avoid repeated attempts.
 - **No credential store.** Public reading and the offline demo remain available without a wallet.

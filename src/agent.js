@@ -329,7 +329,25 @@ async function publish(ctx, api, session, body) {
       const result = await call('drops', { token: session.token, body: signed })
       receipt = { status: 'accepted', dropId: id(result.id ?? result.drop?.id) }
       await writeState(file, receipt)
-    } catch {
+    } catch (error) {
+      // The service checks a post before it saves it. These answers mean that
+      // nothing was posted, so the same text can be sent again.
+      if (!receipt && [400, 403, 422, 429].includes(error.status)) {
+        const cleared = await unlink(file).then(
+          () => true,
+          () => false,
+        )
+        throw new AgentError(
+          '6529 refused this message with HTTP ' +
+            error.status +
+            '. Nothing was posted. Check the message, Wave permissions, slow mode, rate limits and the computer clock. ' +
+            (cleared
+              ? 'Then the same command can send it again.'
+              : 'Its receipt outbox-' +
+                key +
+                '.json could not be removed and still blocks this text.'),
+        )
+      }
       throw new AgentError(
         'Delivery uncertain. Check the Wave and outbox-' +
           key +

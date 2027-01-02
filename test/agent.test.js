@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID, createPublicKey, verify } from 'node:crypto'
@@ -183,6 +183,9 @@ async function fixture(t) {
       assert.ok(
         verify(null, getBytes(digest), publicKey, getBytes(sig.signature)),
       )
+      if (state.refuse) await state.refuse()
+      if (state.status)
+        return json({ error: 'private reason' }, { status: state.status })
       state.sent = body
       if (state.lost) throw new Error('private response')
       return json({ id: state.msg })
@@ -323,6 +326,57 @@ test('uncertain delivery never silently repeats the public write', async (t) => 
   await assert.rejects(cli('post', 'hello', '--send'), /unresolved/)
   assert.equal(state.calls.filter((p) => p === 'drops').length, 1)
 })
+
+for (const status of [400, 403, 422, 429]) {
+  test(`a post refused with HTTP ${status} can be sent again`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const { cli, state, home } = await fixture(t)
+    await cli('register', 'riverbot', '--send')
+    state.status = status
+    await assert.rejects(cli('post', 'hello', '--send'), (error) => {
+      assert.match(error.message, new RegExp('HTTP ' + status))
+      assert.match(error.message, /Nothing was posted/)
+      assert.doesNotMatch(error.message, /private/)
+      return true
+    })
+    assert.ok(!(await readdir(home)).some((f) => f.startsWith('outbox')))
+    state.status = undefined
+    await assert.rejects(cli('post', 'hello', '--send'), /15 seconds/)
+    t.mock.timers.tick(15000)
+    assert.equal((await cli('post', 'hello', '--send')).verified, true)
+    assert.equal(state.calls.filter((p) => p === 'drops').length, 2)
+  })
+}
+
+test('a refused post whose receipt cannot be removed stays blocked', async (t) => {
+  const { cli, state, home } = await fixture(t)
+  await cli('register', 'riverbot', '--send')
+  state.refuse = async () => {
+    const [file] = (await readdir(home)).filter((f) => f.startsWith('outbox'))
+    await rm(join(home, file))
+    await mkdir(join(home, file))
+  }
+  state.status = 403
+  await assert.rejects(
+    cli('post', 'hello', '--send'),
+    /HTTP 403.*Nothing was posted.*could not be removed/,
+  )
+  assert.ok((await readdir(home)).some((f) => f.startsWith('outbox')))
+})
+
+for (const status of [401, 408, 409, 500, 502, 503, 504]) {
+  test(`a post answered with HTTP ${status} stays uncertain`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const { cli, state } = await fixture(t)
+    await cli('register', 'riverbot', '--send')
+    state.status = status
+    await assert.rejects(cli('post', 'hello', '--send'), /Delivery uncertain/)
+    state.status = undefined
+    t.mock.timers.tick(60000)
+    await assert.rejects(cli('post', 'hello', '--send'), /unresolved/)
+    assert.equal(state.calls.filter((p) => p === 'drops').length, 1)
+  })
+}
 
 test('binding requires the matching authenticated role and cannot rename a profile', async (t) => {
   const { cli, state } = await fixture(t)
