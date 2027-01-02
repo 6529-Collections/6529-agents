@@ -68,6 +68,7 @@ async function fixture(t) {
     other: randomUUID(),
     msg: randomUUID(),
     reply: randomUUID(),
+    stored: [],
   }
   const request = async (url, opts) => {
     if (url.origin === 'https://gateway.6529.io')
@@ -128,6 +129,11 @@ async function fixture(t) {
     if (path === 'v2/notifications') return json({ notifications: [] })
     if (path === 'v2/waves/' + coordination + '/drops')
       return json({ wave: { id: coordination, name: 'Work' }, drops: [] })
+    if (path === 'device-grants' && !body) {
+      assert.match(opts.headers.Authorization, /^Bearer fixture\./)
+      if (state.listing) return state.listing()
+      return json(state.stored)
+    }
     if (path === 'device-grants') {
       const { terms, grantId, grant } = buildGrant(
         state.address,
@@ -151,13 +157,16 @@ async function fixture(t) {
       )
       assert.deepEqual(grant.scopes, ['post'])
       state.grant = grant
-      return json({
+      const stored = {
         ...grant,
         id: grantId,
         key_type: 'ed25519',
         revoked_at: state.revoked ? 1 : null,
         expires_at: terms.expiresAt * 1000,
-      })
+      }
+      state.stored.unshift(stored)
+      if (state.replyLost) throw new Error('private response')
+      return json(stored)
     }
     if (path === 'drops') {
       const { device_signature: sig, ...payload } = body
@@ -346,15 +355,16 @@ test('binding requires the matching authenticated role and cannot rename a profi
 })
 
 // A first send whose device registration failed, seen again after some time.
-async function unconfirmed(t, seconds) {
+// With 'replyLost' the service stored the device and only its reply was lost.
+async function unconfirmed(t, seconds, failure = 'down') {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const f = await fixture(t)
   f.wait = (seconds) => t.mock.timers.tick(seconds * 1000)
   f.device = () => JSON.parse(Array.from(f.secrets.values())[0]).device
   await f.cli('register', 'riverbot', '--send')
-  f.state.down = true
+  f.state[failure] = true
   await assert.rejects(f.cli('post', 'hi', '--send'))
-  f.state.down = false
+  f.state[failure] = false
   f.key = f.device().key
   assert.equal(f.device().grant, null)
   f.wait(seconds)
@@ -410,6 +420,146 @@ test('a device that was never confirmed is retried within 24 hours, not replaced
   await assert.rejects(cli('renew', '--send'), /expired/)
   assert.equal((await cli('post', 'again', '--send')).verified, true)
   assert.equal(device().key, key)
+})
+
+test('the 24 hours end in the same second as on the service', async (t) => {
+  for (const [ms, allowed] of [
+    [86400000, true],
+    [86400500, true],
+    [86400999, true],
+    [86401000, false],
+  ])
+    await t.test('issued + ' + ms + ' ms', async (t) => {
+      const { cli, state, device, key } = await unconfirmed(t, 60)
+      t.mock.timers.setTime(device().issued * 1000 + ms)
+      if (allowed) {
+        await assert.rejects(cli('renew', '--send'), /repeat the post/)
+        assert.equal((await cli('post', 'hi', '--send')).verified, true)
+        assert.equal(device().key, key)
+      } else {
+        await assert.rejects(cli('post', 'hi', '--send'), /renew --send/)
+        await cli('renew', '--send')
+        assert.notEqual(device().key, key)
+      }
+      assert.equal(state.refused, undefined)
+    })
+})
+
+test('a stored device whose reply was lost is kept, not replaced', async (t) => {
+  const { cli, state, device, key } = await unconfirmed(
+    t,
+    86400 + 60,
+    'replyLost',
+  )
+  // A preview neither signs in nor asks for the status.
+  state.calls.length = 0
+  await cli('renew')
+  assert.deepEqual(state.calls, ['profiles/' + state.address])
+  assert.equal(device().grant, null)
+  assert.match((await cli('renew', '--send')).status, /Nothing replaced/)
+  assert.equal(device().key, key)
+  assert.equal(device().grant, state.stored[0].id)
+  assert.equal(state.stored.length, 1)
+  assert.equal((await cli('post', 'hi', '--send')).verified, true)
+  assert.equal(state.stored.length, 1)
+})
+
+test('a revoked device stops the renewal, also after it expired', async (t) => {
+  for (const days of [2, 181])
+    await t.test(days + ' days later', async (t) => {
+      const { cli, state, secrets } = await unconfirmed(
+        t,
+        days * 86400,
+        'replyLost',
+      )
+      state.stored[0].revoked_at = Date.now() - 1000
+      const before = Array.from(secrets.values())
+      await cli('renew')
+      for (let i = 0; i < 2; i++)
+        await assert.rejects(
+          cli('renew', '--send'),
+          /was revoked\. Nothing replaced/,
+        )
+      assert.deepEqual(Array.from(secrets.values()), before)
+      assert.equal(state.stored.length, 1)
+    })
+})
+
+test('a stored device that expired unconfirmed is replaced', async (t) => {
+  const { cli, state, device, key } = await unconfirmed(
+    t,
+    181 * 86400,
+    'replyLost',
+  )
+  await assert.rejects(cli('post', 'hi', '--send'), /renew --send/)
+  await cli('renew', '--send')
+  assert.notEqual(device().key, key)
+  assert.equal(state.stored.length, 2)
+})
+
+test('an unclear device status stops the renewal and replaces nothing', async (t) => {
+  const { cli, state, secrets, device, key, wait } = await unconfirmed(
+    t,
+    86400 + 60,
+    'replyLost',
+  )
+  const before = Array.from(secrets.values())
+  const [stored] = state.stored
+  const others = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...stored,
+      id: '0x' + String(i).padStart(64, '0'),
+      device_key: '0x' + String(i).padStart(64, 'f'),
+    }))
+  const { revoked_at, ...noStatus } = stored
+  const answers = {
+    'no connection': () => {
+      throw new Error('private response')
+    },
+    'HTTP 500': () => Response.json({}, { status: 500 }),
+    'HTTP 403': () => Response.json([], { status: 403 }),
+    'not JSON': () => new Response('<html>'),
+    'not a list': () => Response.json({ grants: [] }),
+    'a null entry': () => Response.json([null]),
+    'an empty entry': () => Response.json([{}]),
+    'no revocation status': () => Response.json([noStatus]),
+    'another wallet': () =>
+      Response.json([{ ...stored, wallet: '0x' + 'b2'.repeat(20) }]),
+    'another expiry': () =>
+      Response.json([{ ...stored, expires_at: stored.expires_at + 1000 }]),
+    'another scope': () =>
+      Response.json([{ ...stored, scopes: ['post', 'vote'] }]),
+    'another key type': () =>
+      Response.json([{ ...stored, key_type: 'secp256k1' }]),
+    'the same key under another ID': () =>
+      Response.json([{ ...stored, id: others(1)[0].id }]),
+    'the same device twice': () => Response.json([stored, stored]),
+    'a full list without the device': () => Response.json(others(100)),
+  }
+  for (const [name, listing] of Object.entries(answers)) {
+    state.listing = listing
+    await assert.rejects(
+      cli('renew', '--send'),
+      (error) => {
+        assert.match(error.message, /Nothing replaced\. Try again later/)
+        assert.doesNotMatch(error.message, /private/)
+        return true
+      },
+      name,
+    )
+    assert.deepEqual(Array.from(secrets.values()), before, name)
+  }
+  assert.equal(state.stored.length, 1)
+  // A list with room for more is complete, so here the device is absent. That
+  // another device was revoked does not matter.
+  const rest = others(99)
+  rest[0].revoked_at = Date.now() - 1000
+  state.listing = () => Response.json(rest)
+  await cli('renew', '--send')
+  assert.notEqual(device().key, key)
+  state.listing = undefined
+  wait(60)
+  assert.equal((await cli('post', 'hi', '--send')).verified, true)
 })
 
 test('wrong actor, classification, destination, revoked grant or lock stops a post', async (t) => {
