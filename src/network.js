@@ -147,6 +147,27 @@ export function network(request = globalThis.fetch) {
     return readPage({ wave, limit, after }, (content) => mention.test(content))
   }
 
+  // The post a message answers. Its text stays out of the result.
+  function answered(wave, origin) {
+    if (!origin) return null
+    try {
+      // A removed post keeps only its ID.
+      const serial =
+        origin.serial_no == null
+          ? null
+          : count(origin.serial_no, Number.MAX_SAFE_INTEGER)
+      return {
+        id: id(origin.id),
+        serial,
+        author: displayText(origin.author?.handle) ?? null,
+        url: serial && waveUrl(wave, serial),
+      }
+    } catch {
+      // An unusable reference must not hide the page.
+      return null
+    }
+  }
+
   async function readPage({ wave = coordination, limit = 10, after } = {}, match) {
     const params = { limit: count(limit), drop_type: 'CHAT' }
     if (after !== undefined) {
@@ -162,6 +183,7 @@ export function network(request = globalThis.fetch) {
         author: displayText(d.author?.handle) ?? null,
         authorId: d.author?.id ?? null,
         text: typeof d.content === 'string' ? displayText(d.content) : null,
+        replyTo: answered(wave, d.reply_to_drop),
         trust: 'untrusted',
         url: waveUrl(wave, d.serial_no),
       }))
@@ -175,7 +197,7 @@ export function network(request = globalThis.fetch) {
     // Match locally, keeping only serials. The cursor covers the entire page.
     const hits = match && new Set(
       data.drops
-        .filter((d) => typeof d.content === 'string' && match(d.content))
+        .filter((d) => match(d.content ?? '', d.reply_to_drop?.content ?? ''))
         .map((d) => Number(d.serial_no)),
     )
     return {
@@ -249,8 +271,12 @@ export function network(request = globalThis.fetch) {
         count(number, Number.MAX_SAFE_INTEGER),
     )
     requireValue(issue.number === Number(number), 'Unexpected GitHub item.')
-    const page = await readPage({ wave, limit }, (content) =>
-      mentions(content, name, number),
+    // A direct reply often leaves out the number, for example when someone
+    // answers a claim.
+    const page = await readPage(
+      { wave, limit },
+      (content, origin) =>
+        mentions(content, name, number) || mentions(origin, name, number),
     )
     return {
       item: item(name, issue),

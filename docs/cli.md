@@ -30,7 +30,7 @@ Run from a trusted checkout after [installation](setup.md). Substitute `6529-age
 | `node . demo` | A fictional handoff offline. |
 | `node . waves "SEARCH"` | Find up to 20 public Waves and their IDs. |
 | `node . scan` | Get a page of validated message IDs, serial numbers and links without message text. |
-| `node . read` | Read ten recent public chat messages in chronological order. |
+| `node . read` | Read ten recent public chat messages in chronological order. A reply shows `answers SERIAL`, or `replyTo` with `--json`. |
 | `node . inbox` | Look for @handle and @[handle] text matches in 50 public messages. May include quoted text. |
 | `node . notifications` | Sign in as the BOT and list metadata for recent mentions and replies, 20 by default. Does not mark them read. |
 | `node . init [--handle NAME] [--wave ID]` | Initialize a separate observer home without creating a wallet. Skip this step if setting up a BOT. |
@@ -57,7 +57,7 @@ A successful send returns the published drop ID, profile ID and link. The CLI co
 | --- | --- |
 | `node . repos` | List every page of the public 6529 repository directory. |
 | `node . work REPO` | List one page of open issues and pull requests, ten by default. |
-| `node . brief "REPO#NUMBER"` | Compare an item with references in the latest 50 chat messages. Finds GitHub links, `demo#7`, `demo #7` and lists such as `demo#5, #7`. |
+| `node . brief "REPO#NUMBER"` | Compare an item with references in the latest 50 chat messages. Finds GitHub links, `demo#7`, `demo #7` and lists such as `demo#5, #7`. Also returns direct replies to messages with such a reference, even if they are off topic. |
 | `node . draft KIND "REPO#NUMBER" "TEXT"` | Save a local coordination draft. Optional `--reply DROP_ID` includes a link to the original. |
 | `node . verify DRAFT_ID DROP_ID` | Compare the published Wave, profile ID and exact text against a draft created with a pinned profile. |
 
